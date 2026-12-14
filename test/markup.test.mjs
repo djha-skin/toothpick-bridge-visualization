@@ -15,6 +15,7 @@ test('workshop has semantic landmarks and accessible canvas descriptions', () =>
   assert.match(html, /id="bridge-canvas"[^>]*role="img"[^>]*aria-label=/);
   assert.match(html, /id="history-canvas"[^>]*role="img"[^>]*aria-label=/);
   assert.match(html, /id="test-status"[^>]*role="status"/);
+  assert.match(html, /legend-dot--glue"><\/i>Glue joint failure<\/span>/);
 });
 
 test('inputs have labels and buttons have visible or programmatic names', () => {
