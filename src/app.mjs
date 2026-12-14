@@ -231,7 +231,8 @@ function renderStage() {
 
   const isTested = state.selectedIndex < state.testedCount;
   let description = `Bridge ${state.selectedIndex + 1} has ${evaluation.result.stickCount} toothpicks.`;
-  if (isTested) description += ` It held ${evaluation.result.maxStableLoadKg.toFixed(2)} kg-equivalent before ${firstFailureDescription(evaluation.result)} failed.`;
+  if (isTested && evaluation.result.valid===false) description += ' It is unstable before any stick breaks.';
+  else if (isTested) description += ` It held ${evaluation.result.maxStableLoadKg.toFixed(2)} kg-equivalent before ${firstFailureDescription(evaluation.result)} failed.`;
   else if (state.phase === 'running' && state.selectedIndex === state.activeIndex) description += ' Its center load is rising.';
   else description += ' Its load test is queued.';
   document.querySelector('#bridge-description').textContent = description;
@@ -240,6 +241,7 @@ function renderStage() {
   if (state.phase === 'preparing') status = 'Calculating structural responses…';
   else if (state.phase === 'running') status = `Loading bridge ${state.activeIndex + 1} · ${state.testedCount + 1}/${state.population.length}`;
   else if (state.phase === 'replay') status = `Replaying recorded failure · ${Math.round(frame.progress * 100)}%`;
+  else if (isTested && evaluation.result.valid===false) status = 'Unstable at the start · excluded from ranking';
   else if (isTested) status = `Failed at ${evaluation.result.maxStableLoadKg.toFixed(2)} kg-equivalent · ${firstFailureDescription(evaluation.result)}`;
   else if (state.phase === 'generation-complete') status = 'Generation tested · ready to evolve';
   else if (state.phase === 'paused') status = 'Paused · choose a bridge or resume';
@@ -309,7 +311,7 @@ function render() {
   document.querySelector('#status-light').classList.toggle('is-running', running || state.phase === 'replay');
   document.querySelector('#status-light').classList.toggle('is-preparing', preparing);
   document.querySelector('#step-button').disabled = preparing || state.phase === 'replay' || surpriseMode;
-  document.querySelector('#replay-test').disabled = preparing || state.selectedIndex >= state.testedCount || state.phase === 'running' || surpriseMode;
+  document.querySelector('#replay-test').disabled = preparing || selectedEvaluation()?.result.valid===false || state.selectedIndex >= state.testedCount || state.phase === 'running' || surpriseMode;
   document.querySelector('#fast-forward').disabled = preparing || state.phase === 'generation-complete' || surpriseMode;
   document.querySelector('#save-run').disabled = preparing;
   if (preparing) {
@@ -399,7 +401,7 @@ function finishGeneration() {
   state.progress = 1;
   state.phase = 'generation-complete';
   recordGeneration();
-  const champion = rankEvaluations(state.evaluations)[0];
+  const champion = rankEvaluations(state.evaluations.filter(e=>e.result.valid!==false))[0];
   if (champion) {state.selectedIndex=champion.index;state.cardPage=Math.floor(champion.index/CANDIDATE_PAGE_SIZE);}
   state.lastTimestamp = null;
   render();

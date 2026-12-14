@@ -29,7 +29,8 @@ test('module worker evaluates a generation and returns the matching request id',
 
   assert.equal(response.id, 17);
   assert.equal(response.evaluations.length, 3);
-  assert.ok(response.evaluations.every(item => item.result.maxStableLoadN > 0));
+  assert.ok(response.evaluations.some(item => item.result.valid && item.result.maxStableLoadN > 0));
+  assert.ok(response.evaluations.every(item => item.result.valid||item.result.maxStableLoadN===0));
   assert.deepEqual(response.evaluations, evaluatePopulation(population, topology, undefined, { material }));
   assert.equal(response.error, undefined);
 });

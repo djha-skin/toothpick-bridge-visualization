@@ -67,10 +67,32 @@ export function decodeGenome(genome) {
     adj[a].add(b);adj[b].add(a);
     members.push({id:`member-${edgeKey(a,b)}`,a,b,length:Math.hypot(nodes[b].x-nodes[a].x,nodes[b].y-nodes[a].y)});
   }
-  const triangles=[];
-  for(let a=0;a<n;a++) for(const b of adj[a]) if(b>a) for(const c of adj[b])
-    if(c>b&&adj[a].has(c)) triangles.push([a,b,c]);
-  return {nodes,members,triangles};
+  const walks=walkFaces(nodes,adj,members.length);
+  const faces=walks.filter(f=>f.area>GEOMETRY_EPSILON).map(f=>f.path);
+  const outline=walks.filter(f=>f.area<-GEOMETRY_EPSILON).sort((a,b)=>a.area-b.area)[0]?.path??[];
+  return {nodes,members,faces,triangles:faces.filter(f=>f.length===3),outline};
+}
+
+function walkFaces(nodes,adjacency,memberCount) {
+  const adj=adjacency.map((neighbors,i)=>[...neighbors].sort((a,b)=>{
+    const p=nodes[i];
+    return Math.atan2(nodes[a].y-p.y,nodes[a].x-p.x)-Math.atan2(nodes[b].y-p.y,nodes[b].x-p.x);
+  }));
+  const visited=new Set(), walks=[];
+  for(let start=0;start<adj.length;start++) for(const end of adj[start]){
+    if(visited.has(start*MAX_NODES+end)) continue;
+    let a=start,b=end, area=0, path=[];
+    do {
+      const key=a*MAX_NODES+b, reverse=adj[b].indexOf(a);
+      if(visited.has(key)||reverse<0||path.length>2*memberCount){path=[];break;}
+      visited.add(key);
+      path.push(a);
+      area+=nodes[a].x*nodes[b].y-nodes[b].x*nodes[a].y;
+      [a,b]=[b,adj[b][(reverse+adj[b].length-1)%adj[b].length]];
+    } while(a!==start||b!==end);
+    if(path.length) walks.push({area,path});
+  }
+  return walks;
 }
 
 function overlaps(a,b,c,d) {
@@ -78,24 +100,12 @@ function overlaps(a,b,c,d) {
   return cross(a,b,c)*cross(a,b,d)<-1e-12&&cross(c,d,a)*cross(c,d,b)<-1e-12;
 }
 
-// The exterior lies to the right when leaving the left support along the base.
-export function outerOutline({nodes,members}) {
-  const adj=nodes.map(()=>[]);
-  for(const {a,b} of members){adj[a].push(b);adj[b].push(a);}
-  adj.forEach((neighbors,i)=>neighbors.sort((a,b)=>{
-    const p=nodes[i];
-    return Math.atan2(nodes[a].y-p.y,nodes[a].x-p.x)-Math.atan2(nodes[b].y-p.y,nodes[b].x-p.x);
-  }));
-  let a=0, b=adj[0][0];
-  if(b===undefined) return [];
-  const first=b, outline=[];
-  do {
-    outline.push(a);
-    const i=adj[b].indexOf(a);
-    if(i<0 || outline.length>members.length*2) return [];
-    [a,b]=[b,adj[b][(i+1)%adj[b].length]];
-  } while(a!==0 || b!==first);
-  return outline;
+export function outerOutline(geometry) {
+  if(geometry.outline) return geometry.outline;
+  const {nodes,members}=geometry, adj=nodes.map(()=>new Set());
+  for(const {a,b} of members){adj[a].add(b);adj[b].add(a);}
+  return walkFaces(nodes,adj,members.length).filter(f=>f.area<-GEOMETRY_EPSILON)
+    .sort((a,b)=>a.area-b.area)[0]?.path??[];
 }
 
 function crowdedOutlinePairs(geometry) {
@@ -111,60 +121,55 @@ function crowdedOutlinePairs(geometry) {
   return pairs.sort((p,q)=>p.d-q.d || p.a-q.a || p.b-q.b);
 }
 
-function pointInsideTriangle(p,a,b,c) {
-  const signs=[cross(a,b,p),cross(b,c,p),cross(c,a,p)];
-  return signs.every(v=>v>=-GEOMETRY_EPSILON) || signs.every(v=>v<=GEOMETRY_EPSILON);
+function pointInsideFace(p,face,nodes) {
+  let inside=false;
+  for(const [i,j] of faceEdges(face)){
+    const a=nodes[i], b=nodes[j];
+    if(Math.abs(cross(a,b,p))<=GEOMETRY_EPSILON&&
+      (p.x-a.x)*(p.x-b.x)+(p.y-a.y)*(p.y-b.y)<=GEOMETRY_EPSILON) return true;
+    if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+(b.x-a.x)*(p.y-a.y)/(b.y-a.y)) inside=!inside;
+  }
+  return inside;
 }
 
-const derivedCache = new WeakMap();
+const derivedCache=new WeakMap();
 
-// Add supplemental, load-bearing bars to the valid triangulated core. These
-// can close four-sided pockets because the core remains rigid without them.
+// Render and test exactly the genome, with no supplemental sticks.
 export function deriveBridge(genome,topology,core=undefined) {
-  const budget=Math.min(topology.maxSticks,MAX_MEMBER_COUNT);
-  const previous=derivedCache.get(genome);
-  if(previous?.budget===budget) return previous.geometry;
-  const {nodes,members,triangles}=core??decodeGenome(genome);
-  const outline=outerOutline({nodes,members});
-  const result={nodes,members:members.slice(),triangles,outline,braceCount:0};
+  if(!derivedCache.has(genome)){
+    const geometry=core??decodeGenome(genome);
+    const {nodes,members,faces,triangles,outline}=geometry;
+    derivedCache.set(genome,{nodes,members,faces,triangles,outline,braceCount:0});
+  }
+  return derivedCache.get(genome);
+}
+
+// These are candidates for mutation, never installed automatically.
+function exteriorLinks(geometry) {
+  const {nodes,members,faces}=geometry, outline=outerOutline(geometry);
   const occupied=new Set(members.map(m=>edgeKey(m.a,m.b)));
   const candidates=[];
-  // Examine the full open roof arc (right support toward left support), not
-  // just consecutive tips. The base part of the loop is horizontal.
-  const right=outline.indexOf(topology.supports.right.node);
-  const top=right<0?[]:outline.slice(right).concat(topology.supports.left.node);
-  for(let i=0;i<top.length;i++){
-    let lower=nodes[top[i]].y;
-    for(let j=i+1;j<top.length;j++){
-      const a=top[i], b=top[j], A=nodes[a], B=nodes[b], k=edgeKey(a,b);
-      const len=Math.hypot(B.x-A.x,B.y-A.y);
-      const low=Math.min(A.y,B.y);
-      const relief=low-lower;
-      lower=Math.min(lower,B.y);
-      if(j===i+1 || (A.y===0 && B.y===0) || occupied.has(k) || len<MIN_MEMBER_LENGTH-GEOMETRY_EPSILON ||
-         len>MAX_MEMBER_LENGTH+GEOMETRY_EPSILON) continue;
-      // Connection between adjacent tall regions takes precedence over
-      // small low closures, particularly when budget is nearly exhausted.
-      candidates.push({a,b,k,len,relief,low});
-    }
-  }
-  candidates.sort((a,b)=>Number(b.low>0)-Number(a.low>0) || Number(b.relief>0)-Number(a.relief>0) ||
-    b.low-a.low || b.relief-a.relief || b.len-a.len || a.k-b.k);
-  for(const {a,b,k,len} of candidates){
-    if(result.members.length>=budget) break;
-    if(occupied.has(k)) continue;
-    const A=nodes[a],B=nodes[b];
-    if(nodes.some((P,i)=>i!==a && i!==b && Math.abs(cross(A,B,P))<=GEOMETRY_EPSILON &&
-      (P.x-A.x)*(P.x-B.x)+(P.y-A.y)*(P.y-B.y)<-GEOMETRY_EPSILON)) continue;
-    if(result.members.some(m=>overlaps(A,B,nodes[m.a],nodes[m.b]))) continue;
+  for(let i=0;i<outline.length;i++) for(const b of outline.slice(i+2)){
+    const a=outline[i], A=nodes[a], B=nodes[b];
+    if(a===b||occupied.has(edgeKey(a,b))||(A.y===0&&B.y===0)) continue;
+    const length=Math.hypot(A.x-B.x,A.y-B.y);
+    if(length<MIN_MEMBER_LENGTH-GEOMETRY_EPSILON||length>MAX_MEMBER_LENGTH+GEOMETRY_EPSILON) continue;
+    if(nodes.some((p,j)=>j!==a&&j!==b&&Math.abs(cross(A,B,p))<=GEOMETRY_EPSILON&&
+      (p.x-A.x)*(p.x-B.x)+(p.y-A.y)*(p.y-B.y)<-GEOMETRY_EPSILON)) continue;
+    if(members.some(m=>overlaps(A,B,nodes[m.a],nodes[m.b]))) continue;
     const middle={x:(A.x+B.x)/2,y:(A.y+B.y)/2};
-    if(triangles.some(([i,j,l])=>pointInsideTriangle(middle,nodes[i],nodes[j],nodes[l]))) continue;
-    result.members.push({id:`member-${k}`,a,b,length:len,reinforcement:true});
-    result.braceCount++;
-    occupied.add(k);
+    if(faces.some(f=>pointInsideFace(middle,f,nodes))) continue;
+    candidates.push([a,b]);
   }
-  derivedCache.set(genome,{budget,geometry:result});
-  return result;
+  return candidates;
+}
+
+function faceEdges(face) {
+  return face.map((a,i)=>[a,face[(i+1)%face.length]]);
+}
+
+function touchingFaces(faces,a,b) {
+  return faces.filter(face=>faceEdges(face).some(([x,y])=>x===a&&y===b||x===b&&y===a));
 }
 
 export function validateBridge(genome,topology) {
@@ -172,7 +177,7 @@ export function validateBridge(genome,topology) {
   try {g=decodeGenome(genome);} catch(error) {
     return {valid:false,issues:['invalid-genome'],stickCount:0,loadReachable:false,nodes:[],members:[],error:error.message};
   }
-  const {nodes,members,triangles}=g, issues=[];
+  const {nodes,members,faces}=g, issues=[];
   if(nodes.some(p=>p.x>8||p.y>MAX_Y)||fixed.some(([x,y],i)=>nodes[i].x!==x||nodes[i].y!==y)) issues.push('invalid-boundary');
   if(members.length>topology.maxSticks) issues.push('over-budget');
   if(members.some(m=>m.length>MAX_MEMBER_LENGTH+GEOMETRY_EPSILON || m.length<MIN_MEMBER_LENGTH-GEOMETRY_EPSILON)) issues.push('invalid-member-length');
@@ -180,29 +185,31 @@ export function validateBridge(genome,topology) {
   for(const m of members){incident[m.a].push(m.b);incident[m.b].push(m.a);}
   while(queue.length) for(const n of incident[queue.pop()]) if(!connected.has(n)){connected.add(n);queue.push(n);}
   if(connected.size!==nodes.length) issues.push('disconnected-members');
-  const keySet=new Set(), faces=new Map();
-  triangles.forEach(([a,b,c],i)=>{
-    const [p,q,r]=[nodes[a],nodes[b],nodes[c]];
-    const area2=Math.abs(cross(p,q,r));
-    const sides=[Math.hypot(p.x-q.x,p.y-q.y),Math.hypot(p.x-r.x,p.y-r.y),Math.hypot(q.x-r.x,q.y-r.y)].sort((x,y)=>y-x);
-    if(area2+GEOMETRY_EPSILON<MIN_ANGLE_SINE*sides[0]*sides[1]) issues.push('sliver-triangle');
-    for(const [x,y] of [[a,b],[b,c],[a,c]]){
-      const k=edgeKey(x,y);keySet.add(k);
-      if(!faces.has(k)) faces.set(k,[]);
-      faces.get(k).push(i);
+  const keySet=new Set(), byEdge=new Map();
+  faces.forEach((face,index)=>{
+    if(![3,4].includes(face.length)||new Set(face).size!==face.length) issues.push('unsupported-cell');
+    face.forEach((middle,i)=>{
+      const prev=nodes[face[(i+face.length-1)%face.length]], cur=nodes[middle], next=nodes[face[(i+1)%face.length]];
+      const legs=Math.hypot(cur.x-prev.x,cur.y-prev.y)*Math.hypot(next.x-cur.x,next.y-cur.y);
+      if(Math.abs(cross(prev,cur,next))+GEOMETRY_EPSILON<MIN_ANGLE_SINE*legs)
+        issues.push(face.length===3?'sliver-triangle':'invalid-cell-angle');
+    });
+    for(const [a,b] of faceEdges(face)){
+      const k=edgeKey(a,b);keySet.add(k);
+      if(!byEdge.has(k)) byEdge.set(k,[]);
+      byEdge.get(k).push(index);
     }
   });
-  // No gaps, lifted chords, or unbraced chains: each adjacent pair of
-  // base joints needs a real member that is also the side of a triangle.
-  const base = nodes.map((p,i)=>[p,i]).filter(([p])=>p.y===0).sort(([a],[b])=>a.x-b.x);
-  if(base.slice(1).some(([,i],j)=>!faces.has(edgeKey(base[j][1],i)))) issues.push('broken-triangulated-base');
-  const rigid=new Set(), pending=triangles.length?[0]:[], scanned=new Set();
+  const base=nodes.map((p,i)=>[p,i]).filter(([p])=>p.y===0).sort(([a],[b])=>a.x-b.x);
+  if(base.slice(1).some(([,i],j)=>!byEdge.has(edgeKey(base[j][1],i)))) issues.push('broken-triangulated-base');
+  const braced=new Set(), pending=faces.length?[0]:[], scanned=new Set();
   while(pending.length){
-    const i=pending.pop(); if(scanned.has(i)) continue; scanned.add(i);
-    const [a,b,c]=triangles[i];rigid.add(a);rigid.add(b);rigid.add(c);
-    for(const k of [edgeKey(a,b),edgeKey(a,c),edgeKey(b,c)]) for(const j of faces.get(k)) if(!scanned.has(j)) pending.push(j);
+    const i=pending.pop();if(scanned.has(i)) continue;scanned.add(i);
+    const face=faces[i];
+    for(const p of face) braced.add(p);
+    for(const [a,b] of faceEdges(face)) for(const j of byEdge.get(edgeKey(a,b))) if(!scanned.has(j)) pending.push(j);
   }
-  if(rigid.size!==nodes.length||keySet.size!==members.length) issues.push('not-triangulated');
+  if(braced.size!==nodes.length||keySet.size!==members.length) issues.push('disconnected-cells');
   for(let i=0;i<nodes.length;i++) for(let j=0;j<i;j++) if(Math.hypot(nodes[i].x-nodes[j].x,nodes[i].y-nodes[j].y)<MIN_JOINT_SPACING)
     issues.push('coincident-joints');
   outer: for(let i=0;i<members.length;i++){
@@ -270,12 +277,12 @@ export function hasUpperBracing(genome) {
   return false;
 }
 
-function extendBoundary(points,edges,triangles,random,roofOnly) {
+function extendBoundary(points,edges,faces,random,roofOnly) {
   if(points.length>=MAX_NODES) return false;
   const candidates=edges.flatMap(([a,b])=>{
     if(roofOnly&&(points[a][1]===0||points[b][1]===0)) return [];
-    const faces=triangles.filter(t=>t.includes(a)&&t.includes(b));
-    return faces.length===1?[[a,b,faces[0].find(i=>i!==a&&i!==b)]]:[];
+    const touching=touchingFaces(faces,a,b);
+    return touching.length===1?[[a,b,touching[0].find(i=>i!==a&&i!==b)]]:[];
   });
   if(!candidates.length) return false;
   const [a,b,inside]=candidates[randomInt(random,0,candidates.length-1)];
@@ -291,29 +298,35 @@ function extendBoundary(points,edges,triangles,random,roofOnly) {
   return true;
 }
 
+function hasNecessaryMemberCount(genome) {
+  const n=genome[0], bars=(genome.length-1-2*n)/2;
+  return bars>=2*n-3;
+}
+
 export function mutateGraph(genome,topology,random,strength=.18,roofOnly=false) {
   const g=decodeGenome(genome), pick=items=>items[randomInt(random,0,items.length-1)];
+  let links;
   for(let attempt=0;attempt<12;attempt++){
     const points=g.nodes.map(p=>[p.x,p.y]), edges=g.members.map(m=>[m.a,m.b]);
-    const operation=roofOnly?2:randomInt(random,0,7);
+    const operation=roofOnly?2:randomInt(random,0,10);
     const movable=randomInt(random,3,points.length-1);
     if(operation<2) {
       points[movable][0]+=(random()-.5)*strength*2;
       if(points[movable][1]!==0) points[movable][1]=Math.max(.01,points[movable][1]+(random()-.5)*strength*2);
       if(points[movable][0]<0||points[movable][0]>8) continue;
     } else if(operation===2) {
-      if(!extendBoundary(points,edges,g.triangles,random,true)) continue;
+      if(!extendBoundary(points,edges,g.faces,random,true)) continue;
     } else if(operation===3) {
       const removable=points.slice(3).map((_,i)=>i+3).filter(i=>[2,3].includes(edges.filter(e=>e.includes(i)).length));
       if(!removable.length) continue;
       const i=pick(removable);points.splice(i,1);
       const next=encode(points,edges.filter(e=>!e.includes(i)).map(e=>e.map(j=>j>i?j-1:j)));
       const repaired=repairCrowdedTips(next,topology);
-      if(repaired) return repaired;
+      if(repaired&&hasNecessaryMemberCount(repaired)) return repaired;
       continue;
     } else if(operation===4){
       // Flip a shared edge when the opposite diagonal makes a valid mesh.
-      const candidates=edges.map(([a,b],i)=>[i,g.triangles.filter(t=>t.includes(a)&&t.includes(b))
+      const candidates=edges.map(([a,b],i)=>[i,touchingFaces(g.triangles,a,b)
         .map(t=>t.find(j=>j!==a&&j!==b))]).filter(([,t])=>t.length===2);
       if(!candidates.length) continue;
       const [i,opposites]=pick(candidates);edges[i]=opposites;
@@ -343,14 +356,31 @@ export function mutateGraph(genome,topology,random,strength=.18,roofOnly=false) 
       points.splice(k,1);
       const next=encode(points,remaining.map(e=>e.map(i=>i>k?i-1:i)));
       const repaired=repairCrowdedTips(next,topology);
-      if(repaired) return repaired;
+      if(repaired&&hasNecessaryMemberCount(repaired)) return repaired;
       continue;
+    } else if(operation>=8){
+      links??=exteriorLinks(g);
+      if(operation!==9){
+        if(!links.length) continue;
+        edges.push(pick(links));
+      }
+      if(operation!==8){
+        // Removing a seam between two triangular cells permits a quad.
+        // If growing another link, choose a nearby seam so the additional
+        // load path may stabilize that panel; the solver has the last word.
+        const tie=operation===10?edges.at(-1):null;
+        const candidates=edges.map(([a,b],i)=>[a,b,i])
+          .filter(([a,b])=>touchingFaces(g.triangles,a,b).length===2&&(!tie||tie.includes(a)||tie.includes(b)));
+        if(!candidates.length) continue;
+        const [,,i]=pick(candidates);
+        edges.splice(i,1);
+      }
     } else {
-      if(!extendBoundary(points,edges,g.triangles,random,false)) continue;
+      if(!extendBoundary(points,edges,g.faces,random,false)) continue;
     }
     const next=encode(points,edges);
     const repaired=repairCrowdedTips(next,topology);
-    if(repaired && genomeKey(repaired)!==genomeKey(genome)) return repaired;
+    if(repaired && hasNecessaryMemberCount(repaired) && genomeKey(repaired)!==genomeKey(genome)) return repaired;
   }
   return cloneGenome(genome);
 }

@@ -166,7 +166,11 @@ export function createNextGeneration(evaluations, topology, options = {}) {
   }
   if (evaluations.length === 0) throw new RangeError('Cannot evolve an empty population');
 
-  const ranked = rankEvaluations(evaluations);
+  const viable=evaluations.filter(entry=>entry.result?.valid!==false);
+  // A restored generation can legally contain only mechanisms. Start from
+  // fresh deterministic candidates rather than declaring one the champion.
+  if(!viable.length) return createInitialPopulation(populationSize,`${seed}:recovery:${generation}`,topology);
+  const ranked = rankEvaluations(viable);
   const random = createRandom(`${seed}:generation:${generation}`);
   const next = ranked.slice(0, Math.min(eliteCount, populationSize)).map(item => cloneGenome(item.genome));
   const niches=groupSpecies(ranked,topology);

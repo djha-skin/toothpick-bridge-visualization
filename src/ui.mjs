@@ -33,7 +33,7 @@ function makeCandidateCard(evaluation, topology, index, { selectedIndex, activeI
   const tested = index < testedCount;
   const isActive = index === activeIndex;
   const isSelected = index === selectedIndex;
-  const score = tested ? formatLoad(evaluation.result.maxStableLoadKg) : (isActive ? 'Testing…' : 'Queued');
+  const score = tested ? (evaluation.result.valid===false?'Unstable':formatLoad(evaluation.result.maxStableLoadKg)) : (isActive ? 'Testing…' : 'Queued');
   const status = tested ? 'tested' : (isActive ? 'testing' : 'waiting');
   const button = document.createElement('button');
   button.type = 'button';
@@ -49,7 +49,7 @@ export function renderPopulation(container, leaderboard, evaluations, topology, 
   const selectedIndex = options.selectedIndex ?? 0;
   const activeIndex = options.activeIndex ?? -1;
   const testedCount = options.testedCount ?? evaluations.length;
-  const rankedTested = rankEvaluations(evaluations.filter(item => item.index < testedCount));
+  const rankedTested = rankEvaluations(evaluations.filter(item => item.index < testedCount && item.result.valid!==false));
   const eliteCount = options.eliteCount ?? 2;
   const eliteIndices = new Set(rankedTested.slice(0, eliteCount).map(item => item.index));
   const fragment = document.createDocumentFragment();

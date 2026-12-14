@@ -225,8 +225,9 @@ export function evaluateBridge(genome, topology, options = {}) {
     if (!solution.stable) {
       if (events.length) events[events.length - 1].collapse = true;
       return {
-        valid: true,
+        valid: breakIndex>0,
         collapsed: true,
+        invalidReasons: breakIndex===0?[solution.reason]:undefined,
         collapseReason: solution.reason,
         failureLoadN: currentLoadN,
         maxStableLoadN,

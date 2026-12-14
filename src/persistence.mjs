@@ -2,8 +2,8 @@ import { DEFAULT_BRIDGE_CONFIG, MAX_GENOME_LENGTH, validateBridge } from './brid
 import { DEFAULT_ADAPTIVE_PERCENT, MAX_POPULATION_SIZE } from './genetics.mjs';
 
 export const RUN_STORAGE_KEY = 'toothpick-bridge-lab:run:v1';
-export const RUN_SCHEMA_VERSION = 9;
-export const RUN_MODEL_VERSION = 'freeform-spaced-tips-fitness-v6';
+export const RUN_SCHEMA_VERSION = 10;
+export const RUN_MODEL_VERSION = 'freeform-three-four-cells-v7';
 
 function integerInRange(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;
@@ -44,7 +44,8 @@ export function validateRunSnapshot(snapshot, topology) {
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
     throw new TypeError('Saved run is not a valid object.');
   }
-  const previousVersion=snapshot.schemaVersion===8&&snapshot.modelVersion==='freeform-spaced-tips-v5';
+  const previousVersion=(snapshot.schemaVersion===8&&snapshot.modelVersion==='freeform-spaced-tips-v5')||
+    (snapshot.schemaVersion===9&&snapshot.modelVersion==='freeform-spaced-tips-fitness-v6');
   if (!previousVersion&&(snapshot.schemaVersion !== RUN_SCHEMA_VERSION || snapshot.modelVersion !== RUN_MODEL_VERSION)) {
     throw new Error('This saved run was created by an incompatible Bridge Lab version.');
   }
