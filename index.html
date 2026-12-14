@@ -1,14 +1,14 @@
 <!doctype html>
-<html data-build="5a13bf4db466e7147d14e6ae9c94cd5ae56fbe37" lang="en">
+<html data-build="3588118138d35ba547eb0301181e6319890be44b" lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#101416">
     <meta name="description" content="Watch a genetic algorithm evolve toothpick truss bridges under an increasing load.">
     <title>Bridge Lab — Toothpick Evolution</title>
-    <link rel="icon" type="image/svg+xml" href="./releases/5a13bf4db466e7147d14e6ae9c94cd5ae56fbe37/favicon.svg">
-    <link rel="stylesheet" href="./releases/5a13bf4db466e7147d14e6ae9c94cd5ae56fbe37/styles.css">
-    <script type="module" src="./releases/5a13bf4db466e7147d14e6ae9c94cd5ae56fbe37/src/main.mjs"></script>
+    <link rel="icon" type="image/svg+xml" href="./releases/3588118138d35ba547eb0301181e6319890be44b/favicon.svg">
+    <link rel="stylesheet" href="./releases/3588118138d35ba547eb0301181e6319890be44b/styles.css">
+    <script type="module" src="./releases/3588118138d35ba547eb0301181e6319890be44b/src/main.mjs"></script>
   </head>
   <body>
     <header class="site-header">
@@ -123,6 +123,10 @@
             <input id="adaptive-control" type="range" min="0" max="100" value="25" step="5">
             <p class="hint">Grow when average load improves, shrink when it falls. Bigger populations take smaller mutation steps. Small changes are ignored; 0 turns this response off.</p>
 
+            <label class="control-label" for="population-cap"><span>Maximum population</span></label>
+            <input id="population-cap" type="number" inputmode="numeric" min="24" max="192" step="1" value="192" aria-describedby="population-cap-hint">
+            <p class="hint" id="population-cap-hint">Hard cap for the next generation, even with population response off.</p>
+
             <label class="control-label checkbox-control" for="brace-control">
               <input id="brace-control" type="checkbox" aria-describedby="brace-hint">
               <span>Automatic triangle bracing</span>
@@ -149,6 +153,13 @@
               <button class="text-button" id="restore-run" type="button" disabled>Restore saved</button>
               <button class="text-button" id="delete-saved-run" type="button" disabled>Delete saved</button>
             </div>
+            <div class="button-row save-row">
+              <button class="text-button" id="export-run" type="button">Export run</button>
+              <button class="text-button" id="import-run" type="button">Import run</button>
+              <input id="import-run-file" type="file" accept=".json,application/json" hidden>
+            </div>
+            <p class="hint">Files stay on your device. Import replaces the current run, not your browser save.</p>
+            <p class="hint" id="run-file-status" role="status"></p>
           </section>
 
           <section class="panel history-panel" aria-labelledby="history-heading">
