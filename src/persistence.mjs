@@ -1,8 +1,8 @@
 import { DEFAULT_BRIDGE_CONFIG, validateBridge } from './bridge.mjs';
 
 export const RUN_STORAGE_KEY = 'toothpick-bridge-lab:run:v1';
-export const RUN_SCHEMA_VERSION = 3;
-export const RUN_MODEL_VERSION = 'triangulated-grid-v4';
+export const RUN_SCHEMA_VERSION = 4;
+export const RUN_MODEL_VERSION = 'freeform-graph-v1';
 
 function integerInRange(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;
@@ -14,8 +14,6 @@ export function createRunSnapshot(run, settings = {}, topology) {
     modelVersion: RUN_MODEL_VERSION,
     topology: {
       span: topology.span,
-      bays: topology.bays,
-      triangleLayers: topology.triangleLayers,
       maxSticks: topology.maxSticks,
     },
     seed: String(run.seed),
@@ -49,8 +47,6 @@ export function validateRunSnapshot(snapshot, topology) {
   }
   const expectedTopology = {
     span: topology.span ?? DEFAULT_BRIDGE_CONFIG.span,
-    bays: topology.bays ?? DEFAULT_BRIDGE_CONFIG.bays,
-    triangleLayers: topology.triangleLayers ?? DEFAULT_BRIDGE_CONFIG.triangleLayers,
     maxSticks: topology.maxSticks ?? DEFAULT_BRIDGE_CONFIG.maxSticks,
   };
   if (!snapshot.topology || Object.keys(expectedTopology).some(key => snapshot.topology[key] !== expectedTopology[key])) {
@@ -67,7 +63,7 @@ export function validateRunSnapshot(snapshot, topology) {
     throw new Error('Saved run has an invalid population.');
   }
   const population = snapshot.population.map((genes, index) => {
-    if (!Array.isArray(genes) || genes.length !== topology.baselineGenome.length
+    if (!Array.isArray(genes) || genes.length > 1129
       || genes.some(gene => !Number.isInteger(gene) || gene < 0 || gene > 0xffff)) {
       throw new Error(`Saved bridge ${index + 1} has an invalid genome.`);
     }

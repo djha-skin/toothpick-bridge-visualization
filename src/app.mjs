@@ -120,7 +120,7 @@ function evaluatePopulationOffThread(population) {
     worker.postMessage({
       id,
       population: population.map(genome => Array.from(genome)),
-      topology: { span: topology.span, bays: topology.bays, maxSticks: topology.maxSticks },
+      topology: { span: topology.span, maxSticks: topology.maxSticks },
       material,
     });
   }).catch(() => new Promise(resolve => setTimeout(() => resolve(

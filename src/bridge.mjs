@@ -1,301 +1,182 @@
 import { createRandom, randomInt } from './random.mjs';
 
-export const DEFAULT_BRIDGE_CONFIG = Object.freeze({
-  span: 8,
-  bays: 10,
-  triangleLayers: 2,
-  maxSticks: 500,
-});
-
+export const DEFAULT_BRIDGE_CONFIG = Object.freeze({span:8,maxSticks:500});
 export const MAX_MEMBER_COUNT = 500;
 export const MAX_MEMBER_LENGTH = 1;
-export const GRID_ROW_COUNT = DEFAULT_BRIDGE_CONFIG.triangleLayers + 1;
-export const HORIZONTAL_OFFSET_LIMIT = 0.04;
-export const ROW_HEIGHT_VARIATION = 0.03;
-export const ROW_SPACING = 0.4;
-export const GENOME_LENGTH = DEFAULT_BRIDGE_CONFIG.triangleLayers
-  * ((DEFAULT_BRIDGE_CONFIG.bays - 1) * 2 + DEFAULT_BRIDGE_CONFIG.bays);
-const COORDINATE_GENE_COUNT = DEFAULT_BRIDGE_CONFIG.triangleLayers
-  * (DEFAULT_BRIDGE_CONFIG.bays - 1) * 2;
-const GENE_MAX = 0xffff;
-const CENTER_GENE = 0x8000;
-const GEOMETRY_EPSILON = 1e-9;
+const Q = 1000;
+const MIN_LENGTH = .06;
+const MAX_Y = 2.4;
+const MAX_NODES = 64;
+const fixed = [[0,0],[8,0],[4,0]];
+const edgeKey = (a,b) => Math.min(a,b)*MAX_NODES + Math.max(a,b);
+const cross = (a,b,c) => (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
 
-function makeNode(id, role, row, x, y, bay) {
-  return { id, role, row, x, y, bay };
+function encode(points, edges) {
+  return Uint16Array.from([points.length,...points.flatMap(p=>p.map(x=>Math.round(x*Q))),
+    ...edges.map(([a,b])=>[Math.min(a,b),Math.max(a,b)]).sort((a,b)=>edgeKey(...a)-edgeKey(...b)).flat()]);
 }
 
-function coordinateGeneIndex(row, bay, axis, bays) {
-  return ((row - 1) * (bays - 1) + bay - 1) * 2 + axis;
-}
-
-function diagonalGeneIndex(layer, bay, bays) {
-  return COORDINATE_GENE_COUNT + layer * bays + bay;
-}
-
-function makeTopologyNodes(genome, span, bays) {
-  const panelWidth = span / bays;
-  const nodes = [];
-  for (let row = 0; row < GRID_ROW_COUNT; row += 1) {
-    for (let bay = 0; bay <= bays; bay += 1) {
-      const baseX = panelWidth * bay;
-      if (row === 0) {
-        nodes.push(makeNode(`deck-${bay}`, 'deck', row, baseX, 0, bay));
-        continue;
-      }
-      if (bay === 0 || bay === bays) {
-        nodes.push(makeNode(`row-${row}-${bay}`, row === GRID_ROW_COUNT - 1 ? 'upper' : 'middle', row,
-          baseX, row * ROW_SPACING, bay));
-        continue;
-      }
-      const xGene = genome[coordinateGeneIndex(row, bay, 0, bays)];
-      const yGene = genome[coordinateGeneIndex(row, bay, 1, bays)];
-      const offset = ((xGene / GENE_MAX) * 2 - 1) * HORIZONTAL_OFFSET_LIMIT;
-      const heightOffset = ((yGene / GENE_MAX) * 2 - 1) * ROW_HEIGHT_VARIATION;
-      nodes.push(makeNode(`row-${row}-${bay}`, row === GRID_ROW_COUNT - 1 ? 'upper' : 'middle', row,
-        baseX + offset, row * ROW_SPACING + heightOffset, bay));
-    }
-  }
-  return nodes;
-}
-
-function makeMesh(genome, bays) {
-  const rowWidth = bays + 1;
-  const nodeIndex = (row, bay) => row * rowWidth + bay;
-  const memberTemplates = [];
-  const triangles = [];
-
-  for (let row = 0; row < GRID_ROW_COUNT; row += 1) {
-    for (let bay = 0; bay < bays; bay += 1) {
-      memberTemplates.push({
-        id: `chord-${row}-${bay}`,
-        a: nodeIndex(row, bay),
-        b: nodeIndex(row, bay + 1),
-        type: 'chord',
-        band: row,
-      });
-    }
-  }
-
-  for (let layer = 0; layer < GRID_ROW_COUNT - 1; layer += 1) {
-    for (let bay = 0; bay <= bays; bay += 1) {
-      memberTemplates.push({
-        id: `post-${layer}-${bay}`,
-        a: nodeIndex(layer, bay),
-        b: nodeIndex(layer + 1, bay),
-        type: 'post',
-        band: layer + 1,
-      });
-    }
-    for (let bay = 0; bay < bays; bay += 1) {
-      const bottomLeft = nodeIndex(layer, bay);
-      const bottomRight = nodeIndex(layer, bay + 1);
-      const topLeft = nodeIndex(layer + 1, bay);
-      const topRight = nodeIndex(layer + 1, bay + 1);
-      const rising = genome[diagonalGeneIndex(layer, bay, bays)] >= CENTER_GENE;
-      if (rising) {
-        memberTemplates.push({
-          id: `diagonal-${layer}-${bay}`,
-          a: bottomLeft,
-          b: topRight,
-          type: 'diagonal',
-          band: layer + 1,
-        });
-        triangles.push([bottomLeft, bottomRight, topRight], [bottomLeft, topRight, topLeft]);
-      } else {
-        memberTemplates.push({
-          id: `diagonal-${layer}-${bay}`,
-          a: bottomRight,
-          b: topLeft,
-          type: 'diagonal',
-          band: layer + 1,
-        });
-        triangles.push([bottomLeft, bottomRight, topLeft], [bottomRight, topRight, topLeft]);
-      }
-    }
-  }
-  return { memberTemplates, triangles };
-}
-
-export function createTopology(config = {}) {
-  const span = config.span ?? DEFAULT_BRIDGE_CONFIG.span;
-  const bays = config.bays ?? DEFAULT_BRIDGE_CONFIG.bays;
-  const triangleLayers = config.triangleLayers ?? DEFAULT_BRIDGE_CONFIG.triangleLayers;
-  const maxSticks = config.maxSticks ?? DEFAULT_BRIDGE_CONFIG.maxSticks;
-  if (!Number.isFinite(span) || span !== DEFAULT_BRIDGE_CONFIG.span) {
-    throw new RangeError(`Bridge span is fixed at ${DEFAULT_BRIDGE_CONFIG.span} toothpick lengths`);
-  }
-  if (!Number.isInteger(bays) || bays !== DEFAULT_BRIDGE_CONFIG.bays) {
-    throw new RangeError(`Bridge geometry uses exactly ${DEFAULT_BRIDGE_CONFIG.bays} deck bays`);
-  }
-  if (!Number.isInteger(triangleLayers) || triangleLayers !== DEFAULT_BRIDGE_CONFIG.triangleLayers) {
-    throw new RangeError(`Bridge geometry uses exactly ${DEFAULT_BRIDGE_CONFIG.triangleLayers} triangle layers`);
-  }
-  const minimumMembers = (triangleLayers + 1) * bays + triangleLayers * (bays + 1) + triangleLayers * bays;
-  if (!Number.isInteger(maxSticks) || maxSticks < minimumMembers || maxSticks > MAX_MEMBER_COUNT) {
-    throw new RangeError(`The toothpick budget must be between ${minimumMembers} and ${MAX_MEMBER_COUNT} members`);
-  }
-
-  const baselineGenome = new Uint16Array(GENOME_LENGTH).fill(CENTER_GENE);
-  for (let layer = 0; layer < triangleLayers; layer += 1) {
-    for (let bay = 0; bay < bays; bay += 1) {
-      baselineGenome[diagonalGeneIndex(layer, bay, bays)] = (layer + bay) % 2 === 0 ? GENE_MAX : 0;
-    }
-  }
-  const { memberTemplates, triangles } = makeMesh(baselineGenome, bays);
-  return {
-    span,
-    bays,
-    triangleLayers,
-    maxSticks,
-    supports: {
-      left: { node: 0, type: 'pin' },
-      right: { node: bays, type: 'roller' },
-    },
-    loadNode: bays / 2,
-    memberTemplates,
-    triangles,
-    baselineGenome,
-  };
-}
-
-export function cloneGenome(genome) {
-  return Uint16Array.from(genome);
-}
-
-export function decodeGenome(genome, topology) {
-  if (!(genome instanceof Uint16Array) && !Array.isArray(genome)) {
-    throw new TypeError('Genome must be a Uint16Array or an array of integer genes');
-  }
-  const expectedLength = topology.baselineGenome.length;
-  if (genome.length !== expectedLength) {
-    throw new RangeError(`Expected ${expectedLength} genes, received ${genome.length}`);
-  }
-  for (const gene of genome) {
-    if (!Number.isInteger(gene) || gene < 0 || gene > GENE_MAX) {
-      throw new RangeError('Genome genes must be integers between 0 and 65535');
-    }
-  }
-
-  const nodes = makeTopologyNodes(genome, topology.span, topology.bays);
-  const { memberTemplates, triangles } = makeMesh(genome, topology.bays);
-  const members = memberTemplates.map(template => {
-    const a = nodes[template.a];
-    const b = nodes[template.b];
-    return {
-      ...template,
-      length: Math.hypot(b.x - a.x, b.y - a.y),
-    };
+function seedGraph(random) {
+  const points = fixed.map(p=>p.slice());
+  const deck = Array.from({length:11},(_,i)=>{
+    if (i===0 || i===10 || i===5) return i===0?0:i===10?1:2;
+    return points.push([.8*i+(random()-.5)*.15,0])-1;
   });
-  return { nodes, members, triangles };
+  const peaks = deck.slice(1).map((b,i)=>{
+    const a=deck[i];
+    return points.push([(points[a][0]+points[b][0])/2+(random()-.5)*.10,.20+random()*.40])-1;
+  });
+  const edges=[];
+  peaks.forEach((p,i)=>{
+    edges.push([deck[i],deck[i+1]],[deck[i],p],[deck[i+1],p]);
+    if(i) edges.push([peaks[i-1],p]);
+  });
+  return encode(points,edges);
 }
 
-function pathReachable(start, adjacency) {
-  const visited = new Set([start]);
-  const pending = [start];
-  while (pending.length) {
-    const node = pending.pop();
-    for (const neighbor of adjacency[node]) {
-      if (visited.has(neighbor)) continue;
-      visited.add(neighbor);
-      pending.push(neighbor);
+export function createTopology(config={}) {
+  const {span=8,maxSticks=500}=config;
+  if(span!==8) throw new RangeError('Bridge span is fixed at 8 toothpick lengths');
+  if(!Number.isInteger(maxSticks)||maxSticks<39||maxSticks>500) throw new RangeError('The toothpick budget must be between 39 and 500');
+  return {span,maxSticks,supports:{left:{node:0,type:'pin'},right:{node:1,type:'roller'}},
+    loadNode:2,baselineGenome:seedGraph(()=>.5)};
+}
+
+export const cloneGenome = genome => Uint16Array.from(genome);
+export const genomeKey = genome => Array.from(genome,g=>g.toString(16).padStart(4,'0')).join('');
+
+export function decodeGenome(genome) {
+  if(!(genome instanceof Uint16Array || Array.isArray(genome)) ||
+    Array.from(genome).some(g=>!Number.isInteger(g)||g<0||g>65535)) throw new TypeError('Expected integer graph genes');
+  const n=genome[0], start=1+2*n;
+  if(n<3||n>MAX_NODES||!Number.isInteger(n)||genome.length<start||(genome.length-start)%2||
+    (genome.length-start)/2>MAX_MEMBER_COUNT) throw new RangeError('Expected valid graph dimensions');
+  const nodes=Array.from({length:n},(_,i)=>({id:`joint-${i}`,x:genome[1+2*i]/Q,y:genome[2+2*i]/Q}));
+  const adj=nodes.map(()=>new Set()), members=[];
+  for(let i=start;i<genome.length;i+=2){
+    const a=genome[i], b=genome[i+1];
+    if(a>=n||b>=n||a===b||adj[a].has(b)) throw new RangeError('Invalid or duplicate member');
+    adj[a].add(b);adj[b].add(a);
+    members.push({id:`member-${edgeKey(a,b)}`,a,b,length:Math.hypot(nodes[b].x-nodes[a].x,nodes[b].y-nodes[a].y)});
+  }
+  const triangles=[];
+  for(let a=0;a<n;a++) for(const b of adj[a]) if(b>a) for(const c of adj[b])
+    if(c>b&&adj[a].has(c)&&Math.abs(cross(nodes[a],nodes[b],nodes[c]))>.001) triangles.push([a,b,c]);
+  return {nodes,members,triangles};
+}
+
+function overlaps(a,b,c,d) {
+  // Common endpoints are handled separately by rejecting any joint inside a member.
+  return cross(a,b,c)*cross(a,b,d)<-1e-12&&cross(c,d,a)*cross(c,d,b)<-1e-12;
+}
+
+export function validateBridge(genome,topology) {
+  let g;
+  try {g=decodeGenome(genome);} catch(error) {
+    return {valid:false,issues:['invalid-genome'],stickCount:0,loadReachable:false,nodes:[],members:[],error:error.message};
+  }
+  const {nodes,members,triangles}=g, issues=[];
+  if(nodes.some(p=>p.x>8||p.y>MAX_Y)||fixed.some(([x,y],i)=>nodes[i].x!==x||nodes[i].y!==y)) issues.push('invalid-boundary');
+  if(members.length>topology.maxSticks) issues.push('over-budget');
+  if(members.some(m=>m.length>MAX_MEMBER_LENGTH || m.length<MIN_LENGTH)) issues.push('invalid-member-length');
+  const connected=new Set([0]), queue=[0], incident=nodes.map(()=>[]);
+  for(const m of members){incident[m.a].push(m.b);incident[m.b].push(m.a);}
+  while(queue.length) for(const n of incident[queue.pop()]) if(!connected.has(n)){connected.add(n);queue.push(n);}
+  if(connected.size!==nodes.length) issues.push('disconnected-members');
+  const keySet=new Set(), faces=new Map();
+  triangles.forEach(([a,b,c],i)=>{
+    for(const [x,y] of [[a,b],[b,c],[a,c]]){
+      const k=edgeKey(x,y);keySet.add(k);
+      if(!faces.has(k)) faces.set(k,[]);
+      faces.get(k).push(i);
+    }
+  });
+  const rigid=new Set(), pending=triangles.length?[0]:[], scanned=new Set();
+  while(pending.length){
+    const i=pending.pop(); if(scanned.has(i)) continue; scanned.add(i);
+    const [a,b,c]=triangles[i];rigid.add(a);rigid.add(b);rigid.add(c);
+    for(const k of [edgeKey(a,b),edgeKey(a,c),edgeKey(b,c)]) for(const j of faces.get(k)) if(!scanned.has(j)) pending.push(j);
+  }
+  if(rigid.size!==nodes.length||keySet.size!==members.length) issues.push('not-triangulated');
+  for(let i=0;i<nodes.length;i++) for(let j=0;j<i;j++) if(Math.hypot(nodes[i].x-nodes[j].x,nodes[i].y-nodes[j].y)<MIN_LENGTH)
+    issues.push('coincident-joints');
+  outer: for(let i=0;i<members.length;i++){
+    const e=members[i], a=nodes[e.a], b=nodes[e.b];
+    for(let j=0;j<i;j++){
+      const f=members[j];
+      if(overlaps(a,b,nodes[f.a],nodes[f.b])){issues.push('crossing-members');break outer;}
+    }
+    if(nodes.some((p,j)=>j!==e.a&&j!==e.b&&Math.abs(cross(a,b,p))<1e-9&&
+      (p.x-a.x)*(p.x-b.x)+(p.y-a.y)*(p.y-b.y)<0)){
+      issues.push('joint-on-member');break;
     }
   }
-  return visited;
+  return {...g,valid:!issues.length,issues:[...new Set(issues)],stickCount:members.length,loadReachable:connected.has(topology.loadNode)};
 }
 
-export function validateBridge(genome, topology) {
-  let decoded;
-  try {
-    decoded = decodeGenome(genome, topology);
-  } catch (error) {
-    return {
-      valid: false,
-      issues: ['invalid-genome'],
-      stickCount: 0,
-      loadReachable: false,
-      nodes: [],
-      members: [],
-      error: error.message,
-    };
-  }
-
-  const { nodes, members, triangles } = decoded;
-  const issues = [];
-  const stickCount = members.length;
-  const adjacency = Array.from({ length: nodes.length }, () => []);
-  const memberKeys = new Set();
-  if (stickCount > topology.maxSticks || stickCount > MAX_MEMBER_COUNT) issues.push('over-budget');
-
-  for (const member of members) {
-    if (!Number.isInteger(member.a) || !Number.isInteger(member.b)
-      || !nodes[member.a] || !nodes[member.b]) {
-      issues.push('invalid-member-endpoint');
+export function mutateGraph(genome,topology,random,strength=.18) {
+  const g=decodeGenome(genome), pick=items=>items[randomInt(random,0,items.length-1)];
+  for(let attempt=0;attempt<12;attempt++){
+    const points=g.nodes.map(p=>[p.x,p.y]), edges=g.members.map(m=>[m.a,m.b]);
+    const operation=randomInt(random,0,5);
+    const movable=randomInt(random,3,points.length-1);
+    if(operation<2) {
+      points[movable][0]+=(random()-.5)*strength*2;
+      points[movable][1]=Math.max(0,points[movable][1]+(random()-.5)*strength*2);
+      if(points[movable][0]<0||points[movable][0]>8) continue;
+    } else if(operation===2 && points.length<MAX_NODES && g.triangles.length) {
+      const face=pick(g.triangles);
+      const ws=face.map(()=>.21+random()*.4), sum=ws.reduce((a,b)=>a+b,0);
+      const newIndex=points.length;
+      points.push([0,1].map(k=>face.reduce((s,p,i)=>s+points[p][k]*ws[i]/sum,0)));
+      for(const p of face) edges.push([p,newIndex]);
+    } else if(operation===3) {
+      const removable=points.slice(3).map((_,i)=>i+3).filter(i=>[2,3].includes(edges.filter(e=>e.includes(i)).length));
+      if(!removable.length) continue;
+      const i=pick(removable);points.splice(i,1);
+      const next=encode(points,edges.filter(e=>!e.includes(i)).map(e=>e.map(j=>j>i?j-1:j)));
+      if(validateBridge(next,topology).valid) return next;
       continue;
+    } else if(operation===4){
+      // Flip a shared edge when the opposite diagonal makes a valid mesh.
+      const candidates=edges.map(([a,b],i)=>[i,g.triangles.filter(t=>t.includes(a)&&t.includes(b))
+        .map(t=>t.find(j=>j!==a&&j!==b))]).filter(([,t])=>t.length===2);
+      if(!candidates.length) continue;
+      const [i,opposites]=pick(candidates);edges[i]=opposites;
+    } else {
+      // Replace a boundary triangle with a new one (add/remove members and a joint).
+      if(points.length>=MAX_NODES) continue;
+      const boundary=edges.filter(([a,b])=>g.triangles.filter(t=>t.includes(a)&&t.includes(b)).length===1);
+      if(!boundary.length) continue;
+      const [a,b]=pick(boundary), k=points.length;
+      const [x,y]=points[a], [u,v]=points[b];
+      const s=(random()<.5?-1:1)*(.15+random()*.45);
+      const nextPoint=[(x+u)/2-(v-y)*s,(y+v)/2+(u-x)*s];
+      if(nextPoint[0]<0||nextPoint[0]>8||nextPoint[1]<0) continue;
+      points.push(nextPoint);edges.push([a,k],[b,k]);
     }
-    adjacency[member.a].push(member.b);
-    adjacency[member.b].push(member.a);
-    const key = `${Math.min(member.a, member.b)}:${Math.max(member.a, member.b)}`;
-    if (memberKeys.has(key)) issues.push('duplicate-member');
-    memberKeys.add(key);
-    if (!Number.isFinite(member.length) || member.length <= 0) issues.push('invalid-member-length');
-    else if (member.length >= MAX_MEMBER_LENGTH - GEOMETRY_EPSILON) issues.push('member-too-long');
+    const next=encode(points,edges);
+    if(validateBridge(next,topology).valid && genomeKey(next)!==genomeKey(genome)) return next;
   }
-
-  for (const triangle of triangles) {
-    const [aIndex, bIndex, cIndex] = triangle;
-    const a = nodes[aIndex];
-    const b = nodes[bIndex];
-    const c = nodes[cIndex];
-    if (!a || !b || !c) {
-      issues.push('invalid-triangle');
-      continue;
-    }
-    const edgesExist = [
-      [aIndex, bIndex], [bIndex, cIndex], [cIndex, aIndex],
-    ].every(([first, second]) => memberKeys.has(`${Math.min(first, second)}:${Math.max(first, second)}`));
-    const twiceArea = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
-    if (!edgesExist || !Number.isFinite(twiceArea) || twiceArea <= GEOMETRY_EPSILON) {
-      issues.push('degenerate-triangle');
-    }
-  }
-
-  const reachable = pathReachable(topology.supports.left.node, adjacency);
-  const loadReachable = reachable.has(topology.loadNode);
-  if (reachable.size !== nodes.length) issues.push('disconnected-members');
-  if (!loadReachable) issues.push('unreachable-load');
-
-  return {
-    valid: issues.length === 0,
-    issues: [...new Set(issues)],
-    stickCount,
-    loadReachable,
-    nodes,
-    members,
-    triangles,
-  };
+  return cloneGenome(genome);
 }
 
-export function createInitialPopulation(size, seed, topology) {
-  if (!Number.isInteger(size) || size < 1) throw new RangeError('Population size must be a positive integer');
-  const random = createRandom(seed);
-  const population = [cloneGenome(topology.baselineGenome)];
-  const seen = new Set([genomeKey(population[0])]);
-  let attempts = size * 100;
-  while (population.length < size && attempts > 0) {
-    attempts -= 1;
-    const genome = new Uint16Array(topology.baselineGenome.length);
-    for (let index = 0; index < genome.length; index += 1) genome[index] = randomInt(random, 0, GENE_MAX);
-    const key = genomeKey(genome);
-    if (seen.has(key)) continue;
-    if (!validateBridge(genome, topology).valid) continue;
-    seen.add(key);
-    population.push(genome);
-  }
-  while (population.length < size) population.push(cloneGenome(topology.baselineGenome));
-  return population;
+export function crossoverGraphs(first,second,topology,random) {
+  const a=decodeGenome(first),b=decodeGenome(second);
+  const p=a.nodes.map(({x,y},id)=>id>2&&b.nodes[id]&&random()<.45?
+    [(x+b.nodes[id].x)/2,(y+b.nodes[id].y)/2]:[x,y]);
+  const next=encode(p,a.members.map(m=>[m.a,m.b]));
+  return validateBridge(next,topology).valid?next:cloneGenome(first);
 }
 
-export function genomeKey(genome) {
-  return Array.from(genome, gene => gene.toString(16).padStart(4, '0')).join('');
+export function createInitialPopulation(size,seed,topology) {
+  if(!Number.isInteger(size)||size<1) throw new RangeError('Population size must be a positive integer');
+  const random=createRandom(seed);
+  return Array.from({length:size},(_,i)=>{
+    if(!i) return cloneGenome(topology.baselineGenome);
+    let g=seedGraph(random);
+    if(!validateBridge(g,topology).valid) g=cloneGenome(topology.baselineGenome);
+    for(let j=0;j<7+i%10;j++) g=mutateGraph(g,topology,random,.48);
+    return g;
+  });
 }

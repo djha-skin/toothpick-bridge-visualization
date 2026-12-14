@@ -16,7 +16,7 @@ function miniatureSvg(genome, topology) {
   const lines = geometry.members.map(member => {
     const a = point(geometry.nodes[member.a]);
     const b = point(geometry.nodes[member.b]);
-    const color = member.band === 2 ? '#b9c58f' : '#dca969';
+    const color = '#dca969';
     return `<line x1="${a.x.toFixed(2)}" y1="${a.y.toFixed(2)}" x2="${b.x.toFixed(2)}" y2="${b.y.toFixed(2)}" stroke="${color}" stroke-width="1.4" stroke-linecap="round"/>`;
   }).join('');
   return `<svg viewBox="0 0 100 40" aria-hidden="true" focusable="false"><path d="M2 34H98" stroke="#536655" stroke-width="1"/>${lines}</svg>`;

@@ -108,7 +108,7 @@ test('variable-height geometry solves stably with actual unequal member lengths'
   assert.ok(Math.abs(solution.reactions.reduce((sum, item) => sum + item.y, 0) - 1) < 1e-8);
 });
 
-test('two-tier triangulated mesh is solver-stable with 72 sub-toothpick members', () => {
+test('seed graph is solver-stable with sub-toothpick members', () => {
   const { topology, genome, geometry } = bridgeFixture();
   const solution = solveTruss({
     nodes: geometry.nodes,
@@ -120,18 +120,13 @@ test('two-tier triangulated mesh is solver-stable with 72 sub-toothpick members'
     loads: [{ node: topology.loadNode, x: 0, y: -1 }],
   });
   const result = evaluateBridge(genome, topology);
-  const upperNodes = geometry.nodes.filter(node => node.row === 2);
-  const secondLayerTriangles = geometry.triangles.filter(triangle =>
-    triangle.some(index => geometry.nodes[index].row === 2));
-
-  assert.equal(geometry.nodes.length, 33);
-  assert.equal(geometry.members.length, 72);
-  assert.equal(secondLayerTriangles.length, 20);
-  assert.ok(upperNodes.every(node => node.y > 0.75 && node.y < 0.85));
+  assert.equal(geometry.nodes.length, 21);
+  assert.equal(geometry.members.length, 39);
+  assert.equal(geometry.triangles.length, 19);
   assert.ok(geometry.members.every(member => member.length < 1));
   assert.equal(solution.stable, true);
   assert.equal(result.valid, true);
-  assert.equal(result.stickCount, 72);
+  assert.equal(result.stickCount, 39);
   assert.ok(result.maxStableLoadKg > 0);
 });
 

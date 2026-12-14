@@ -47,7 +47,7 @@ test('generation transitions preserve elites, size, validity, budget, and seed r
   assert.deepEqual(first[1], ranked[1].genome);
   assert.ok(new Set(first.map(genomeKey)).size >= 2);
   const apexLayouts = new Set(first.map(genome => decodeGenome(genome, topology).nodes
-    .slice(topology.bays + 1)
+    .slice(3)
     .map(node => `${node.x.toFixed(3)},${node.y.toFixed(3)}`)
     .join(';')));
   assert.ok(apexLayouts.size > 2, 'next generation should evolve distinct triangle shapes');
