@@ -237,12 +237,13 @@ function renderCutList(evaluation) {
   const note=document.querySelector('#cut-note');
   try {
     const cuts=makeCutList(evaluation.genome,topology);
+    const {braceCount}=deriveBridge(evaluation.genome,topology);
     list.replaceChildren(...cuts.map(({mm,count,full})=>{
       const item=document.createElement('li');
       item.textContent=`${count} × ${mmFormat.format(mm)} mm${full?' (leave whole)':''}`;
       return item;
     }));
-    note.textContent=`Bridge ${evaluation.index+1} · One side only · ${mmFormat.format(topology.span*topology.toothpickMm)} mm between supports. Lengths are measured from joint center to joint center.`;
+    note.textContent=`Bridge ${evaluation.index+1} · One side only · ${mmFormat.format(topology.span*topology.toothpickMm)} mm between supports. ${braceCount ? `Includes ${braceCount} automatic triangle ${braceCount === 1 ? 'brace' : 'braces'}. ` : ''}Lengths are measured from joint center to joint center.`;
   } catch {
     list.replaceChildren();
     note.textContent='No cut list for this bridge.';

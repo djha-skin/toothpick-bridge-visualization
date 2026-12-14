@@ -161,16 +161,54 @@ function crowdedOutlinePairs(geometry) {
   return pairs.sort((p,q)=>p.d-q.d || p.a-q.a || p.b-q.b);
 }
 
-const derivedCache=new WeakMap();
+const derivedCache = new WeakMap();
 
-// Render and test exactly the genome, with no supplemental sticks.
-export function deriveBridge(genome,topology,core=undefined) {
-  if(!derivedCache.has(genome)){
-    const geometry=core??decodeGenome(genome);
-    const {nodes,members,faces,triangles,outline}=geometry;
-    derivedCache.set(genome,{nodes,members,faces,triangles,outline,braceCount:0});
+// The outer face is clockwise. A positive turn at b is a concave notch
+// bounded by the two existing sticks a–b and b–c.
+function* triangularClosures(geometry, topology) {
+  const {nodes, members, outline} = geometry;
+  const existing = new Set(members.map(({a,b}) => edgeKey(a,b)));
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i], b = outline[(i + 1) % outline.length], c = outline[(i + 2) % outline.length];
+    if (a === c || existing.has(edgeKey(a,c))) continue;
+    const u = nodes[a], v = nodes[b], w = nodes[c];
+    if (cross(u,v,w) <= GEOMETRY_EPSILON || cutLengthFor(Math.hypot(w.x-u.x,w.y-u.y),topology.toothpickMm) === null) continue;
+    // No joint inside or on the sides of the proposed new face.
+    if (nodes.some((p,j) => j !== a && j !== b && j !== c &&
+      cross(u,v,p) >= -GEOMETRY_EPSILON && cross(v,w,p) >= -GEOMETRY_EPSILON && cross(w,u,p) >= -GEOMETRY_EPSILON)) continue;
+    yield [a,b,c];
   }
-  return derivedCache.get(genome);
+}
+
+// Supplemental members are used for the load test, drawing, and cut list,
+// but the encoded genome stays unchanged for breeding and saved runs.
+export function deriveBridge(genome, topology, core = undefined) {
+  const cached = derivedCache.get(genome);
+  if (cached?.topology === topology) return cached.geometry;
+  let current = core ?? decodeGenome(genome);
+  const originalCount = current.members.length;
+  while (current.valid !== false && current.members.length < topology.maxSticks) {
+    let accepted;
+    for (const [a,b,c] of triangularClosures(current, topology)) {
+      // Avoid running the full raw-geometry validator just to draw a bridge
+      // that has no candidate notch. Invalid genomes never gain braces.
+      if (current.valid === undefined && !validateBridge(genome, topology).valid) break;
+      const points = current.nodes.map(({x,y}) => [x,y]);
+      const edges = current.members.map(({a,b}) => [a,b]).concat([[a,c]]);
+      const expanded = validateBridge(encodeGenome(points,edges), topology);
+      if (expanded.valid && expanded.faces.length === current.faces.length + 1 &&
+          expanded.faces.some(face => face.includes(a) && face.includes(b) && face.includes(c))) {
+        accepted = expanded;
+        break;
+      }
+    }
+    if (!accepted) break;
+    current = accepted; // Recompute the outline, including any newly exposed triangular notch.
+  }
+  const {nodes,members,faces,triangles,outline} = current;
+  const geometry = {nodes,members,faces,triangles,outline,braceCount:members.length-originalCount};
+  derivedCache.set(genome,{topology,geometry});
+  return geometry;
 }
 
 function faceEdges(face) {
