@@ -1,12 +1,15 @@
 import { createRandom, randomInt } from './random.mjs';
 
-export const DEFAULT_BRIDGE_CONFIG = Object.freeze({span:8,maxSticks:500});
-export const MAX_MEMBER_COUNT = 500;
+export const DEFAULT_BRIDGE_CONFIG = Object.freeze({span:8,maxSticks:250});
+export const MAX_MEMBER_COUNT = 250;
 export const MAX_MEMBER_LENGTH = 1;
 const Q = 1000;
-const MIN_LENGTH = .06;
+export const MIN_MEMBER_LENGTH = .25;
+const GEOMETRY_EPSILON = 1e-9;
+const MIN_JOINT_SPACING = .06;
 const MAX_Y = 2.4;
-const MAX_NODES = 64;
+const MAX_NODES = 126;
+export const MAX_GENOME_LENGTH = 1 + 2 * MAX_NODES + 2 * MAX_MEMBER_COUNT;
 const fixed = [[0,0],[8,0],[4,0]];
 const edgeKey = (a,b) => Math.min(a,b)*MAX_NODES + Math.max(a,b);
 const cross = (a,b,c) => (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
@@ -16,12 +19,16 @@ function encode(points, edges) {
     ...edges.map(([a,b])=>[Math.min(a,b),Math.max(a,b)]).sort((a,b)=>edgeKey(...a)-edgeKey(...b)).flat()]);
 }
 
-function seedGraph(random) {
+function seedGraph(random, fixedIntervals = null) {
   const points = fixed.map(p=>p.slice());
-  const deck = Array.from({length:11},(_,i)=>{
-    if (i===0 || i===10 || i===5) return i===0?0:i===10?1:2;
-    return points.push([.8*i+(random()-.5)*.15,0])-1;
-  });
+  // Five to seven intervals per half leave horizontal slack in the starter mesh.
+  // Mutation can replace these intervals, including reaching the eight-interval minimum.
+  const deck = [0];
+  for (const [offset,end] of [[0,2],[4,1]]) {
+    const intervals = fixedIntervals ?? (5 + Math.floor(random() * 3));
+    for (let j=1;j<intervals;j++) deck.push(points.push([offset + 4*j/intervals + (random()-.5)*(intervals===4?0:.12),0])-1);
+    deck.push(end);
+  }
   const peaks = deck.slice(1).map((b,i)=>{
     const a=deck[i];
     return points.push([(points[a][0]+points[b][0])/2+(random()-.5)*.10,.20+random()*.40])-1;
@@ -35,11 +42,11 @@ function seedGraph(random) {
 }
 
 export function createTopology(config={}) {
-  const {span=8,maxSticks=500}=config;
+  const {span=8,maxSticks=250}=config;
   if(span!==8) throw new RangeError('Bridge span is fixed at 8 toothpick lengths');
-  if(!Number.isInteger(maxSticks)||maxSticks<39||maxSticks>500) throw new RangeError('The toothpick budget must be between 39 and 500');
+  if(!Number.isInteger(maxSticks)||maxSticks<31||maxSticks>MAX_MEMBER_COUNT) throw new RangeError('The toothpick budget must be between 31 and 250');
   return {span,maxSticks,supports:{left:{node:0,type:'pin'},right:{node:1,type:'roller'}},
-    loadNode:2,baselineGenome:seedGraph(()=>.5)};
+    loadNode:2,baselineGenome:seedGraph(()=>.5, Math.floor((maxSticks+1)/8) >= 5 ? 5 : 4)};
 }
 
 export const cloneGenome = genome => Uint16Array.from(genome);
@@ -78,7 +85,7 @@ export function validateBridge(genome,topology) {
   const {nodes,members,triangles}=g, issues=[];
   if(nodes.some(p=>p.x>8||p.y>MAX_Y)||fixed.some(([x,y],i)=>nodes[i].x!==x||nodes[i].y!==y)) issues.push('invalid-boundary');
   if(members.length>topology.maxSticks) issues.push('over-budget');
-  if(members.some(m=>m.length>MAX_MEMBER_LENGTH || m.length<MIN_LENGTH)) issues.push('invalid-member-length');
+  if(members.some(m=>m.length>MAX_MEMBER_LENGTH+GEOMETRY_EPSILON || m.length<MIN_MEMBER_LENGTH-GEOMETRY_EPSILON)) issues.push('invalid-member-length');
   const connected=new Set([0]), queue=[0], incident=nodes.map(()=>[]);
   for(const m of members){incident[m.a].push(m.b);incident[m.b].push(m.a);}
   while(queue.length) for(const n of incident[queue.pop()]) if(!connected.has(n)){connected.add(n);queue.push(n);}
@@ -91,6 +98,10 @@ export function validateBridge(genome,topology) {
       faces.get(k).push(i);
     }
   });
+  // No gaps, lifted chords, or unbraced chains: each adjacent pair of
+  // base joints needs a real member that is also the side of a triangle.
+  const base = nodes.map((p,i)=>[p,i]).filter(([p])=>p.y===0).sort(([a],[b])=>a.x-b.x);
+  if(base.slice(1).some(([,i],j)=>!faces.has(edgeKey(base[j][1],i)))) issues.push('broken-triangulated-base');
   const rigid=new Set(), pending=triangles.length?[0]:[], scanned=new Set();
   while(pending.length){
     const i=pending.pop(); if(scanned.has(i)) continue; scanned.add(i);
@@ -98,7 +109,7 @@ export function validateBridge(genome,topology) {
     for(const k of [edgeKey(a,b),edgeKey(a,c),edgeKey(b,c)]) for(const j of faces.get(k)) if(!scanned.has(j)) pending.push(j);
   }
   if(rigid.size!==nodes.length||keySet.size!==members.length) issues.push('not-triangulated');
-  for(let i=0;i<nodes.length;i++) for(let j=0;j<i;j++) if(Math.hypot(nodes[i].x-nodes[j].x,nodes[i].y-nodes[j].y)<MIN_LENGTH)
+  for(let i=0;i<nodes.length;i++) for(let j=0;j<i;j++) if(Math.hypot(nodes[i].x-nodes[j].x,nodes[i].y-nodes[j].y)<MIN_JOINT_SPACING)
     issues.push('coincident-joints');
   outer: for(let i=0;i<members.length;i++){
     const e=members[i], a=nodes[e.a], b=nodes[e.b];
@@ -118,11 +129,11 @@ export function mutateGraph(genome,topology,random,strength=.18) {
   const g=decodeGenome(genome), pick=items=>items[randomInt(random,0,items.length-1)];
   for(let attempt=0;attempt<12;attempt++){
     const points=g.nodes.map(p=>[p.x,p.y]), edges=g.members.map(m=>[m.a,m.b]);
-    const operation=randomInt(random,0,5);
+    const operation=randomInt(random,0,7);
     const movable=randomInt(random,3,points.length-1);
     if(operation<2) {
       points[movable][0]+=(random()-.5)*strength*2;
-      points[movable][1]=Math.max(0,points[movable][1]+(random()-.5)*strength*2);
+      if(points[movable][1]!==0) points[movable][1]=Math.max(.01,points[movable][1]+(random()-.5)*strength*2);
       if(points[movable][0]<0||points[movable][0]>8) continue;
     } else if(operation===2 && points.length<MAX_NODES && g.triangles.length) {
       const face=pick(g.triangles);
@@ -143,6 +154,33 @@ export function mutateGraph(genome,topology,random,strength=.18) {
         .map(t=>t.find(j=>j!==a&&j!==b))]).filter(([,t])=>t.length===2);
       if(!candidates.length) continue;
       const [i,opposites]=pick(candidates);edges[i]=opposites;
+    } else if(operation===6) {
+      if(points.length>=MAX_NODES) continue;
+      const base=edges.map(([a,b],i)=>[a,b,i]).filter(([a,b])=>points[a][1]===0&&points[b][1]===0&&
+        Math.abs(points[a][0]-points[b][0])>=2*MIN_MEMBER_LENGTH);
+      if(!base.length) continue;
+      const [a,b,i]=pick(base), newIndex=points.length;
+      const apex=g.triangles.find(t=>t.includes(a)&&t.includes(b))?.find(j=>j!==a&&j!==b);
+      if(apex===undefined) continue;
+      points.push([(points[a][0]+points[b][0])/2,0]);
+      edges[i]=[a,newIndex];
+      edges.push([newIndex,b],[newIndex,apex]);
+    } else if(operation===7) {
+      const candidates=[];
+      for(let k=3;k<points.length;k++){
+        if(points[k][1]!==0) continue;
+        const adjacent=edges.filter(e=>e.includes(k)).map(e=>e.find(i=>i!==k));
+        const neighbors=adjacent.filter(i=>points[i][1]===0);
+        if(adjacent.length===3&&neighbors.length===2&&
+          Math.abs(points[neighbors[0]][0]-points[neighbors[1]][0])<=MAX_MEMBER_LENGTH) candidates.push([k,...neighbors]);
+      }
+      if(!candidates.length) continue;
+      const [k,a,b]=pick(candidates);
+      const remaining=edges.filter(e=>!e.includes(k)).concat([[a,b]]);
+      points.splice(k,1);
+      const next=encode(points,remaining.map(e=>e.map(i=>i>k?i-1:i)));
+      if(validateBridge(next,topology).valid) return next;
+      continue;
     } else {
       // Replace a boundary triangle with a new one (add/remove members and a joint).
       if(points.length>=MAX_NODES) continue;
@@ -163,7 +201,7 @@ export function mutateGraph(genome,topology,random,strength=.18) {
 
 export function crossoverGraphs(first,second,topology,random) {
   const a=decodeGenome(first),b=decodeGenome(second);
-  const p=a.nodes.map(({x,y},id)=>id>2&&b.nodes[id]&&random()<.45?
+  const p=a.nodes.map(({x,y},id)=>id>2&&b.nodes[id]&&(y===0)===(b.nodes[id].y===0)&&random()<.45?
     [(x+b.nodes[id].x)/2,(y+b.nodes[id].y)/2]:[x,y]);
   const next=encode(p,a.members.map(m=>[m.a,m.b]));
   return validateBridge(next,topology).valid?next:cloneGenome(first);

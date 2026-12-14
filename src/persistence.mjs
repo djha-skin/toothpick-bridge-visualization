@@ -1,8 +1,8 @@
-import { DEFAULT_BRIDGE_CONFIG, validateBridge } from './bridge.mjs';
+import { DEFAULT_BRIDGE_CONFIG, MAX_GENOME_LENGTH, validateBridge } from './bridge.mjs';
 
 export const RUN_STORAGE_KEY = 'toothpick-bridge-lab:run:v1';
-export const RUN_SCHEMA_VERSION = 4;
-export const RUN_MODEL_VERSION = 'freeform-graph-v1';
+export const RUN_SCHEMA_VERSION = 5;
+export const RUN_MODEL_VERSION = 'freeform-flat-base-v2';
 
 function integerInRange(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;
@@ -63,7 +63,7 @@ export function validateRunSnapshot(snapshot, topology) {
     throw new Error('Saved run has an invalid population.');
   }
   const population = snapshot.population.map((genes, index) => {
-    if (!Array.isArray(genes) || genes.length > 1129
+    if (!Array.isArray(genes) || genes.length > MAX_GENOME_LENGTH
       || genes.some(gene => !Number.isInteger(gene) || gene < 0 || gene > 0xffff)) {
       throw new Error(`Saved bridge ${index + 1} has an invalid genome.`);
     }
