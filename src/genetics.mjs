@@ -1,4 +1,4 @@
-import { cloneGenome, createInitialPopulation, decodeGenome, genomeKey, mutateGraph, crossoverGraphs, validateBridge } from './bridge.mjs';
+import { cloneGenome, createInitialPopulation, decodeGenome, genomeKey, mutateGraph, crossoverGraphs, hasUpperBracing, validateBridge } from './bridge.mjs';
 import { createRandom, shuffle } from './random.mjs';
 import { evaluateBridge } from './truss.mjs';
 
@@ -104,6 +104,13 @@ export function createNextGeneration(evaluations, topology, options = {}) {
   const ranked = rankEvaluations(evaluations);
   const random = createRandom(`${seed}:generation:${generation}`);
   const next = ranked.slice(0, Math.min(eliteCount, populationSize)).map(item => cloneGenome(item.genome));
+  // Keep one load-ranked deeper lineage available if global elites are all shallow.
+  // Overall rankings and the actual objective remain the maximum stable load.
+  if (populationSize >= 8 && eliteCount > 0 && next.length < populationSize &&
+    !next.some(hasUpperBracing)) {
+    const upper = ranked.find(item => item.result?.valid !== false && hasUpperBracing(item.genome));
+    if (upper) next.push(cloneGenome(upper.genome));
+  }
   const byIndex = new Map(evaluations.map(item => [item.index, item]));
   const rankedByIndex = ranked.map(item => byIndex.get(item.index) ?? item);
 

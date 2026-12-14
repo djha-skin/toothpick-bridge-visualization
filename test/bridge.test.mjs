@@ -66,7 +66,7 @@ test('a triangulated base can use the eight-interval minimum at the full stick l
   assert.ok(g.members.some(m=>m.length===1));
 });
 
-test('the inclusive quarter boundary accepts a 0.250 stick and rejects 0.249', () => {
+test('the inclusive boundary accepts a 0.400 stick and rejects 0.399', () => {
   const topology=createTopology();
   const {nodes,members,triangles}=decodeGenome(topology.baselineGenome);
   const neighbor=nodes.findIndex(n=>n.x===.8&&n.y===0);
@@ -75,10 +75,10 @@ test('the inclusive quarter boundary accepts a 0.250 stick and rejects 0.249', (
   const edges=members.filter(m=>!(m.a===0&&m.b===neighbor)).map(m=>[m.a,m.b]);
   edges.push([0,k],[k,neighbor],[k,apex]);
   const build=x=>Uint16Array.from([k+1,...nodes.flatMap(n=>[n.x*1000,n.y*1000].map(Math.round)),x,0,...edges.flat()]);
-  const ok=validateBridge(build(250),topology);
+  const ok=validateBridge(build(400),topology);
   assert.equal(ok.valid,true,ok.issues.join(', '));
-  assert.equal(ok.members.find(m=>m.a===0&&m.b===k).length,.25);
-  assert.ok(validateBridge(build(249),topology).issues.includes('invalid-member-length'));
+  assert.equal(ok.members.find(m=>m.a===0&&m.b===k).length,.4);
+  assert.ok(validateBridge(build(399),topology).issues.includes('invalid-member-length'));
 });
 
 test('removing a base edge or lifting a base joint is rejected', () => {
@@ -116,4 +116,14 @@ test('a mesh at the full budget validates without counting shared triangle edges
   assert.ok(validateBridge(genome,createTopology({maxSticks:199})).issues.includes('over-budget'));
   const excess=Uint16Array.from([...genome,rows[3][18],rows[2][19]]);
   assert.equal(validateBridge(excess,createTopology()).valid,false);
+});
+
+test('a near-flat brace is rejected even with legal stick lengths', () => {
+  const topology=createTopology(), genome=topology.baselineGenome.slice();
+  const {nodes}=decodeGenome(genome);
+  const firstPeak=nodes.findIndex(node=>node.y>0);
+  genome[2+2*firstPeak]=60;
+  const result=validateBridge(genome,topology);
+  assert.ok(result.issues.includes('sliver-triangle'));
+  assert.ok(!result.issues.includes('invalid-member-length'));
 });

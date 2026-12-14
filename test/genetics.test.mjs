@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialPopulation, createTopology, decodeGenome, genomeKey, validateBridge } from '../src/bridge.mjs';
+import { createInitialPopulation, createTopology, decodeGenome, genomeKey, hasUpperBracing, validateBridge } from '../src/bridge.mjs';
 import {
   createNextGeneration,
   evaluatePopulation,
@@ -118,4 +118,18 @@ test('elitism keeps the best score from declining across generations', () => {
       generation: generation + 1,
     });
   }
+});
+
+test('the default seed still competes with genuinely upper-braced trusses at generation 50', () => {
+  const topology=createTopology(), seed='toothpick-01';
+  let population=createInitialPopulation(24,seed,topology), ranked;
+  for(let generation=1;generation<=50;generation++){
+    const scored=evaluatePopulation(population,topology);
+    if(generation===50) ranked=rankEvaluations(scored);
+    else population=createNextGeneration(scored,topology,{seed,generation});
+  }
+  assert.ok(ranked.filter(entry=>hasUpperBracing(entry.genome)).length>=6);
+  assert.ok(ranked.slice(0,5).some(entry=>hasUpperBracing(entry.genome)));
+  assert.ok(ranked.every(entry=>entry.result.valid));
+  assert.ok(ranked[0].result.maxStableLoadN>0);
 });
