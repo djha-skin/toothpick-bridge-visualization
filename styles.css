@@ -149,6 +149,10 @@ input[type="range"] { width: 100%; margin: 0; accent-color: var(--wood); cursor:
 .population-notes { display: grid; gap: 3px; text-align: right; }
 .population-note { color: var(--muted); font-size: .72rem; }
 .population-content { display: grid; grid-template-columns: minmax(0, 1fr) 185px; gap: 16px; align-items: start; }
+#candidate-pages { align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px; }
+#candidate-pages[hidden] { display: none; }
+#species-heading { margin-top: 16px; }
+#species-list .leaderboard-entry { display: block; width: 100%; text-align: left; font: 500 .72rem var(--mono); }
 .population-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .leaderboard-panel { padding-left: 14px; border-left: 1px solid var(--border); }
 .leaderboard-panel .eyebrow { margin: 2px 0 10px; }

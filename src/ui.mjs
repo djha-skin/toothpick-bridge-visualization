@@ -1,12 +1,17 @@
 import { deriveBridge } from './bridge.mjs';
 import { drawHistory } from './renderer.mjs';
-import { rankEvaluations } from './genetics.mjs';
+import { groupSpecies, loadFitness, rankEvaluations } from './genetics.mjs';
 
 export function formatLoad(value) {
   return Number.isFinite(value) ? `${value.toFixed(2)} kg` : '—';
 }
 
+const thumbnailCache=new WeakMap();
+export const CANDIDATE_PAGE_SIZE=48;
+
 function miniatureSvg(genome, topology) {
+  const cached=thumbnailCache.get(genome);
+  if(cached && cached.budget===topology.maxSticks) return cached.svg;
   const geometry = deriveBridge(genome, topology);
   const maxY = Math.max(0.1, ...geometry.nodes.map(node => node.y));
   const point = node => ({
@@ -19,7 +24,9 @@ function miniatureSvg(genome, topology) {
     const color = '#dca969';
     return `<line x1="${a.x.toFixed(2)}" y1="${a.y.toFixed(2)}" x2="${b.x.toFixed(2)}" y2="${b.y.toFixed(2)}" stroke="${color}" stroke-width="1.4" stroke-linecap="round"/>`;
   }).join('');
-  return `<svg viewBox="0 0 100 40" aria-hidden="true" focusable="false"><path d="M2 34H98" stroke="#536655" stroke-width="1"/>${lines}</svg>`;
+  const svg=`<svg viewBox="0 0 100 40" aria-hidden="true" focusable="false"><path d="M2 34H98" stroke="#536655" stroke-width="1"/>${lines}</svg>`;
+  thumbnailCache.set(genome,{budget:topology.maxSticks,svg});
+  return svg;
 }
 
 function makeCandidateCard(evaluation, topology, index, { selectedIndex, activeIndex, testedCount, eliteIndices }) {
@@ -53,7 +60,8 @@ export function renderPopulation(container, leaderboard, evaluations, topology, 
     empty.textContent = 'Start the experiment to see the first bridge designs.';
     fragment.append(empty);
   } else {
-    for (const evaluation of evaluations) {
+    const start=(options.page??0)*CANDIDATE_PAGE_SIZE;
+    for (const evaluation of evaluations.slice(start,start+CANDIDATE_PAGE_SIZE)) {
       fragment.append(makeCandidateCard(evaluation, topology, evaluation.index, {
         selectedIndex,
         activeIndex,
@@ -64,6 +72,23 @@ export function renderPopulation(container, leaderboard, evaluations, topology, 
   }
   container.replaceChildren(fragment);
   renderLeaderboard(leaderboard, rankedTested, options.leaderboardSize ?? 5);
+}
+
+export function renderSpecies(container,evaluations,topology,testedCount) {
+  const fragment=document.createDocumentFragment();
+  const groups=groupSpecies(evaluations,topology);
+  for(const {name,members} of groups){
+    const tested=members.filter(e=>e.index<testedCount);
+    const representative=rankEvaluations(tested)[0]??members[0];
+    const item=document.createElement('li'), button=document.createElement('button');
+    button.type='button';
+    button.className='leaderboard-entry';
+    button.dataset.selectIndex=String(representative.index);
+    button.setAttribute('aria-label',`${name}, ${members.length} candidates. Inspect bridge ${representative.index+1}.`);
+    button.textContent=`${name} · ${members.length} · BR ${representative.index+1}`;
+    item.append(button);fragment.append(item);
+  }
+  container.replaceChildren(fragment);
 }
 
 export function renderLeaderboard(container, ranked, limit = 5) {
@@ -80,7 +105,8 @@ export function renderLeaderboard(container, ranked, limit = 5) {
       button.type = 'button';
       button.className = 'leaderboard-entry';
       button.dataset.selectIndex = String(evaluation.index);
-      button.setAttribute('aria-label', `Rank ${rank + 1}, bridge ${evaluation.index + 1}, ${formatLoad(evaluation.result.maxStableLoadKg)}. Select bridge.`);
+      button.title=`Raw load: ${formatLoad(evaluation.result.maxStableLoadKg)}; weight-adjusted fitness: ${formatLoad(loadFitness(evaluation.result))}`;
+      button.setAttribute('aria-label', `Fitness rank ${rank + 1}, bridge ${evaluation.index + 1}, raw load ${formatLoad(evaluation.result.maxStableLoadKg)}. Select bridge.`);
       button.innerHTML = `<span class="rank-number">${String(rank + 1).padStart(2, '0')}</span><span>Bridge ${String(evaluation.index + 1).padStart(2, '0')}</span><span class="rank-load">${evaluation.result.maxStableLoadKg.toFixed(2)}</span>`;
       item.append(button);
       fragment.append(item);

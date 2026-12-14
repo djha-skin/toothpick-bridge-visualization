@@ -40,12 +40,13 @@ test('saved runs round-trip genomes, paused progress, history, and settings loca
   assert.equal(restored.selectedIndex, run.selectedIndex);
   assert.equal(restored.progress, run.progress);
   assert.equal(restored.phase, 'paused');
-  assert.deepEqual(restored.history, run.history);
+  assert.deepEqual(restored.history,run.history);
   assert.deepEqual(restored.settings, {
     speed: 8,
     mutationPercent: 15,
     mutationStrengthPercent: 24,
     selectionPressure: 6,
+    adaptivePercent: 25,
     glueStrengthPercent: 122,
   });
 
@@ -80,6 +81,7 @@ test('saved-run loader rejects damaged, incompatible, and malformed snapshots', 
     mutationPercent: 8,
     mutationStrengthPercent: 18,
     selectionPressure: 3,
+    adaptivePercent: 25,
     glueStrengthPercent: 44,
   });
 
@@ -114,4 +116,24 @@ test('restoring a completed generation returns it ready to inspect/evolve', () =
   assert.equal(restored.phase, 'generation-complete');
   assert.equal(restored.activeIndex, -1);
   assert.equal(restored.selectedIndex, 2);
+});
+
+test('geometry-compatible previous saves retain history and new saves preserve the adaptive setting',()=>{
+  const topology=createTopology(), storage=memoryStorage();
+  const run=makeRun(topology);
+  run.generation=55;
+  run.population=Array(48).fill(topology.baselineGenome);
+  run.history=[{generation:1,bestKg:1.2,averageKg:1},
+    {generation:54,bestKg:1.1,averageKg:1}];
+  saveRun(storage,run,{adaptivePercent:40},topology);
+  const current=loadRun(storage,topology);
+  assert.equal(current.population.length,48);
+  assert.equal(current.settings.adaptivePercent,40);
+  assert.equal(current.history[1].bestKg,1.1);
+  const legacy=JSON.parse(storage.getItem(RUN_STORAGE_KEY));
+  legacy.schemaVersion=8;legacy.modelVersion='freeform-spaced-tips-v5';
+  delete legacy.settings.adaptivePercent;
+  const restored=validateRunSnapshot(legacy,topology);
+  assert.equal(restored.settings.adaptivePercent,25);
+  assert.deepEqual(restored.history.map(p=>p.averageKg),[1,1]);
 });

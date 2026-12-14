@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialPopulation, createTopology, decodeGenome, genomeKey, hasUpperBracing, validateBridge } from '../src/bridge.mjs';
 import {
+  bestRawLoad,
+  bridgeSpecies,
   createNextGeneration,
+  loadFitness,
+  effectiveMutationStrength,
+  planPopulation,
   evaluatePopulation,
   measurePopulationDiversity,
   rankEvaluations,
@@ -132,4 +137,52 @@ test('the default seed still competes with genuinely upper-braced trusses at gen
   assert.ok(ranked.slice(0,5).some(entry=>hasUpperBracing(entry.genome)));
   assert.ok(ranked.every(entry=>entry.result.valid));
   assert.ok(ranked[0].result.maxStableLoadN>0);
+});
+
+test('weight is a small fitness cost but never changes the raw load record',()=>{
+  const concept=(index,load,stickLength)=>({index,genome:new Uint16Array([index]),
+    result:{valid:true,maxStableLoadKg:load,stickLength}});
+  const light=concept(0,1.98,25), heavy=concept(1,2,55), stronger=concept(2,2.25,65);
+  assert.equal(loadFitness(light.result),1.93);
+  assert.equal(rankEvaluations([heavy,light])[0],light);
+  assert.equal(rankEvaluations([stronger,light,heavy])[0],stronger);
+  assert.equal(bestRawLoad([light,heavy]),2);
+});
+
+test('a rare viable shape species keeps its champion and breeds within its niche',()=>{
+  const topology=createTopology(), seed='toothpick-01';
+  const population=createInitialPopulation(24,seed,topology);
+  const shallow=population[0], name=bridgeSpecies(shallow,topology);
+  const other=population.find(g=>bridgeSpecies(g,topology)!==name);
+  assert.ok(other,'fixture has contrasting shape species');
+  const members=[shallow,...Array(23).fill(other)].map((genome,index)=>({
+    genome,index,result:{valid:true,maxStableLoadKg:index?2:1,maxStableLoadN:index?19.62:9.81},
+  }));
+  const next=createNextGeneration(members,topology,{seed,generation:1,mutationRate:0});
+  const descendants=next.filter(g=>bridgeSpecies(g,topology)===name);
+  assert.ok(descendants.length>1,'minority strategy breeds descendants, not just one saved champion');
+  assert.ok(next.some(g=>bridgeSpecies(g,topology)===bridgeSpecies(other,topology)));
+  assert.deepEqual(next,createNextGeneration(members,topology,{seed,generation:1,mutationRate:0}));
+});
+
+test('adaptive population response follows mean load and respects deadbands and limits',()=>{
+  const pair=(before,after,generation=10)=>[{generation:generation-1,averageKg:before},
+    {generation,averageKg:after}];
+  assert.deepEqual(planPopulation(48,pair(1,1.2)),{size:50,reason:'improvement'});
+  assert.deepEqual(planPopulation(48,pair(1,.8)),{size:46,reason:'decline'});
+  assert.equal(planPopulation(48,pair(1,1.029)).size,48);
+  assert.equal(planPopulation(48,pair(2,2.04)).size,48);
+  assert.equal(planPopulation(48,pair(1,2),0).size,48);
+  assert.equal(planPopulation(48,pair(1,2),100).size,52);
+  assert.equal(planPopulation(24,pair(1,.5)).size,24);
+  assert.equal(planPopulation(190,pair(1,2)).size,192);
+  assert.equal(planPopulation(48,[{generation:1,averageKg:1},{generation:3,averageKg:2}]).size,48);
+  const flat=Array.from({length:51},(_,i)=>({generation:i+1,averageKg:1}));
+  assert.deepEqual(planPopulation(48,flat),{size:48,reason:null});
+});
+
+test('larger populations take smaller effective geometric mutation steps',()=>{
+  assert.equal(effectiveMutationStrength(.18,24),.18);
+  assert.equal(effectiveMutationStrength(.18,96),.09);
+  assert.ok(effectiveMutationStrength(.18,192)<.09);
 });

@@ -208,6 +208,7 @@ export function evaluateBridge(genome, topology, options = {}) {
   ];
   const {nodes,members:allMembers}=deriveBridge(genome,topology,validation);
   const stickCount=allMembers.length;
+  const stickLength=allMembers.reduce((sum,member)=>sum+member.length,0);
   let activeMembers = allMembers.slice();
   let currentLoadN = 0;
   let maxStableLoadN = 0;
@@ -232,6 +233,7 @@ export function evaluateBridge(genome, topology, options = {}) {
         maxStableLoadKg: kgEquivalent(maxStableLoadN, material.gravity),
         events,
         stickCount,
+        stickLength,
       };
     }
 
@@ -263,6 +265,7 @@ export function evaluateBridge(genome, topology, options = {}) {
         maxStableLoadKg: Number.POSITIVE_INFINITY,
         events,
         stickCount,
+        stickLength,
       };
     }
 
@@ -283,6 +286,7 @@ export function evaluateBridge(genome, topology, options = {}) {
         maxStableLoadKg: kgEquivalent(maxStableLoadN, material.gravity),
         events,
         stickCount,
+        stickLength,
       };
     }
 
@@ -327,5 +331,6 @@ export function evaluateBridge(genome, topology, options = {}) {
     maxStableLoadKg: kgEquivalent(maxStableLoadN, material.gravity),
     events,
     stickCount,
+    stickLength,
   };
 }

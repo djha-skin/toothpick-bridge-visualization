@@ -1,5 +1,5 @@
 import { cloneGenome, createInitialPopulation, deriveBridge, genomeKey, mutateGraph, crossoverGraphs, hasUpperBracing, validateBridge } from './bridge.mjs';
-import { createRandom, shuffle } from './random.mjs';
+import { createRandom, randomInt } from './random.mjs';
 import { evaluateBridge } from './truss.mjs';
 
 export const DEFAULT_GA_CONFIG = Object.freeze({
@@ -12,9 +12,69 @@ export const DEFAULT_GA_CONFIG = Object.freeze({
 
 const GENE_MAX = 0xffff;
 
-function loadFitness(result) {
-  const value = result?.maxStableLoadN ?? 0;
-  return Number.isFinite(value) ? Math.max(0, value) : Number.MAX_VALUE;
+export const MASS_COST_KG = .002;
+export const MIN_POPULATION_SIZE = 24;
+export const MAX_POPULATION_SIZE = 192;
+export const DEFAULT_ADAPTIVE_PERCENT = 25;
+
+export function loadFitness(result) {
+  const raw = result?.maxStableLoadKg ?? (result?.maxStableLoadN ?? 0) / 9.81;
+  const mass = Number.isFinite(result?.stickLength) ? Math.max(0,result.stickLength) : 0;
+  return Number.isFinite(raw) ? Math.max(0,raw)-MASS_COST_KG*mass : Number.MAX_VALUE;
+}
+
+export function bestRawLoad(evaluations) {
+  return evaluations.reduce((best,{result})=>result?.valid!==false &&
+    Number.isFinite(result?.maxStableLoadKg) ? Math.max(best,result.maxStableLoadKg) : best,0);
+}
+
+// A single controller responds only to completed raw generation means.
+export function planPopulation(size,history,adaptivePercent=DEFAULT_ADAPTIVE_PERCENT) {
+  const same={size, reason:null};
+  const latest=history.at(-1), previous=history.at(-2);
+  if(!latest||!previous||latest.generation-previous.generation!==1||adaptivePercent<=0) return same;
+  const change=latest.averageKg-previous.averageKg;
+  const relative=change/Math.max(.03,previous.averageKg);
+  if(Math.abs(change)<.03||Math.abs(relative)<.03) return same;
+  const limit=Math.floor(size*.1);
+  const delta=Math.max(-limit,Math.min(limit,Math.sign(relative)*Math.round(size*(adaptivePercent/100)*Math.abs(relative))));
+  const next=Math.max(MIN_POPULATION_SIZE,Math.min(MAX_POPULATION_SIZE,size+delta));
+  return next===size?same:{size:next,reason:next>size?'improvement':'decline'};
+}
+
+export function effectiveMutationStrength(strength,size) {
+  return strength*Math.sqrt(MIN_POPULATION_SIZE/Math.max(MIN_POPULATION_SIZE,size));
+}
+
+const speciesCache=new WeakMap();
+export function bridgeSpecies(genome,topology) {
+  const cached=speciesCache.get(genome);
+  if(cached && cached.budget===topology.maxSticks) return cached.name;
+  const {nodes,members}=deriveBridge(genome,topology);
+  const bins=[0,0,0,0];
+  for(const {x,y} of nodes) bins[Math.min(3,Math.floor(x/2))]=Math.max(bins[Math.min(3,Math.floor(x/2))],y);
+  let species;
+  if(Math.max(...bins)<.83) species='Low truss';
+  else if(Math.abs((bins[0]+bins[1])-(bins[2]+bins[3]))>.62) species='One-sided rise';
+  else if(bins.filter(y=>y>=.83).length>=3) species='Broad upper web';
+  else if(Math.max(bins[1],bins[2])>=Math.max(bins[0],bins[3])+.18) species='Central crown';
+  else species='Raised shoulders';
+  // Sparse and heavily braced designs can be different strategies even with
+  // a similar roof profile; separate especially dense webs from their peers.
+  if(members.length>=85&&species!=='Low truss') species='Dense '+species.toLowerCase();
+  speciesCache.set(genome,{budget:topology.maxSticks,name:species});
+  return species;
+}
+
+export function groupSpecies(evaluations,topology) {
+  const groups=new Map();
+  for(const entry of evaluations){
+    if(entry.result?.valid===false) continue;
+    const name=bridgeSpecies(entry.genome,topology);
+    if(!groups.has(name)) groups.set(name,{name,members:[]});
+    groups.get(name).members.push(entry);
+  }
+  return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name));
 }
 
 export function compareEvaluations(left, right) {
@@ -64,11 +124,16 @@ export function normalizeGenome(genome, topology) {
 }
 
 function tournamentWinner(evaluations, random, tournamentSize, excludedIndex = -1) {
-  const eligible = evaluations.filter(candidate => candidate.index !== excludedIndex);
-  const pool = eligible.length ? eligible : evaluations;
-  const draws = Math.min(pool.length, tournamentSize);
-  const selected = shuffle(pool, random).slice(0, draws);
-  return selected.sort(compareEvaluations)[0];
+  const eligible = excludedIndex<0||evaluations.length===1 ? evaluations :
+    evaluations.filter(candidate=>candidate.index!==excludedIndex);
+  const draws=Math.min(eligible.length,tournamentSize), swap=new Map();
+  let winner;
+  for(let i=0;i<draws;i++){
+    const pick=randomInt(random,i,eligible.length-1), entry=eligible[swap.get(pick)??pick];
+    swap.set(pick,swap.get(i)??i);
+    if(!winner||compareEvaluations(entry,winner)<0) winner=entry;
+  }
+  return winner;
 }
 
 /**
@@ -104,22 +169,36 @@ export function createNextGeneration(evaluations, topology, options = {}) {
   const ranked = rankEvaluations(evaluations);
   const random = createRandom(`${seed}:generation:${generation}`);
   const next = ranked.slice(0, Math.min(eliteCount, populationSize)).map(item => cloneGenome(item.genome));
-  // Keep one load-ranked deeper lineage available if global elites are all shallow.
-  // Overall rankings and the actual objective remain the maximum stable load.
-  if (populationSize >= 8 && eliteCount > 0 && next.length < populationSize &&
-    !next.some(hasUpperBracing)) {
-    const upper = ranked.find(item => item.result?.valid !== false && hasUpperBracing(item.genome));
-    if (upper) next.push(cloneGenome(upper.genome));
+  const niches=groupSpecies(ranked,topology);
+  const kept=new Set(ranked.slice(0,eliteCount).map(e=>e.index));
+  // Preserve the best raw-load bridge as a reference even if a lighter
+  // candidate gets the top fitness rank.
+  const strongest=ranked.reduce((best,e)=>!best||e.result.maxStableLoadN>best.result.maxStableLoadN?e:best,null);
+  if(strongest&&!kept.has(strongest.index)&&next.length<populationSize){
+    next.push(cloneGenome(strongest.genome));kept.add(strongest.index);
   }
-  const byIndex = new Map(evaluations.map(item => [item.index, item]));
-  const rankedByIndex = ranked.map(item => byIndex.get(item.index) ?? item);
-
+  if(populationSize>=8){
+    const deeper=ranked.find(e=>e.result?.valid!==false&&hasUpperBracing(e.genome));
+    if(deeper&&!next.some(hasUpperBracing)&&next.length<populationSize&&!kept.has(deeper.index)){
+      next.push(cloneGenome(deeper.genome));kept.add(deeper.index);
+    }
+    for(const {members:[champion]} of niches){
+      if(!kept.has(champion.index)&&next.length<populationSize){
+        next.push(cloneGenome(champion.genome));kept.add(champion.index);
+      }
+    }
+  }
+  let childNumber=0;
+  const effectiveStrength=effectiveMutationStrength(mutationStrength,populationSize);
   while (next.length < populationSize) {
-    const parentA = tournamentWinner(rankedByIndex, random, tournamentSize);
-    const parentB = tournamentWinner(rankedByIndex, random, tournamentSize, parentA.index);
+    const pool=niches.length>1&&childNumber%2===0?
+      niches[Math.floor(childNumber/2)%niches.length].members:ranked;
+    childNumber++;
+    const parentA = tournamentWinner(pool, random, tournamentSize);
+    const parentB = tournamentWinner(pool, random, tournamentSize, parentA.index);
     let child = crossoverGraphs(parentA.genome, parentB.genome, topology, random);
     for (let i = 0; i < 12; i++) if (random() < mutationRate)
-      child = mutateGraph(child, topology, random, mutationStrength * 2);
+      child = mutateGraph(child, topology, random, effectiveStrength * 2);
     next.push(child);
   }
   return next;

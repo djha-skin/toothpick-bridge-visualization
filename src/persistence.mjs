@@ -1,8 +1,9 @@
 import { DEFAULT_BRIDGE_CONFIG, MAX_GENOME_LENGTH, validateBridge } from './bridge.mjs';
+import { DEFAULT_ADAPTIVE_PERCENT, MAX_POPULATION_SIZE } from './genetics.mjs';
 
 export const RUN_STORAGE_KEY = 'toothpick-bridge-lab:run:v1';
-export const RUN_SCHEMA_VERSION = 8;
-export const RUN_MODEL_VERSION = 'freeform-spaced-tips-v5';
+export const RUN_SCHEMA_VERSION = 9;
+export const RUN_MODEL_VERSION = 'freeform-spaced-tips-fitness-v6';
 
 function integerInRange(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;
@@ -34,6 +35,7 @@ export function createRunSnapshot(run, settings = {}, topology) {
       mutationStrengthPercent: Number(settings.mutationStrengthPercent ?? 18),
       selectionPressure: Number(settings.selectionPressure ?? 3),
       glueStrengthPercent: Number(settings.glueStrengthPercent ?? 44),
+      adaptivePercent: Number(settings.adaptivePercent ?? DEFAULT_ADAPTIVE_PERCENT),
     },
   };
 }
@@ -42,7 +44,8 @@ export function validateRunSnapshot(snapshot, topology) {
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
     throw new TypeError('Saved run is not a valid object.');
   }
-  if (snapshot.schemaVersion !== RUN_SCHEMA_VERSION || snapshot.modelVersion !== RUN_MODEL_VERSION) {
+  const previousVersion=snapshot.schemaVersion===8&&snapshot.modelVersion==='freeform-spaced-tips-v5';
+  if (!previousVersion&&(snapshot.schemaVersion !== RUN_SCHEMA_VERSION || snapshot.modelVersion !== RUN_MODEL_VERSION)) {
     throw new Error('This saved run was created by an incompatible Bridge Lab version.');
   }
   const expectedTopology = {
@@ -58,7 +61,7 @@ export function validateRunSnapshot(snapshot, topology) {
   if (!integerInRange(snapshot.generation, 1, 1_000_000)) {
     throw new Error('Saved run has an invalid generation number.');
   }
-  if (!Array.isArray(snapshot.population) || snapshot.population.length < 1 || snapshot.population.length > 100
+  if (!Array.isArray(snapshot.population) || snapshot.population.length < 1 || snapshot.population.length > MAX_POPULATION_SIZE
     || snapshot.populationSize !== snapshot.population.length) {
     throw new Error('Saved run has an invalid population.');
   }
@@ -85,21 +88,27 @@ export function validateRunSnapshot(snapshot, topology) {
   if (!Array.isArray(snapshot.history) || snapshot.history.length > 1000) {
     throw new Error('Saved run has invalid generation history.');
   }
+  let preceding=0;
   const history = snapshot.history.map(point => {
     if (!point || !integerInRange(point.generation, 1, 1_000_000)
       || !Number.isFinite(point.bestKg) || point.bestKg < 0
       || !Number.isFinite(point.averageKg) || point.averageKg < 0) {
       throw new Error('Saved run contains an invalid history entry.');
     }
-    return { generation: point.generation, bestKg: point.bestKg, averageKg: point.averageKg };
+    if(point.generation<=preceding||point.generation>snapshot.generation)
+      throw new Error('Saved run contains misordered generation history.');
+    preceding=point.generation;
+    return {generation:point.generation,bestKg:point.bestKg,averageKg:point.averageKg};
   });
   const settings = snapshot.settings;
   const mutationStrengthPercent = settings?.mutationStrengthPercent ?? 18;
   const selectionPressure = settings?.selectionPressure ?? 3;
+  const adaptivePercent = settings?.adaptivePercent ?? DEFAULT_ADAPTIVE_PERCENT;
   if (!settings || !integerInRange(settings.speed, 1, 8)
     || !integerInRange(settings.mutationPercent, 1, 30)
     || !integerInRange(mutationStrengthPercent, 5, 30)
     || !integerInRange(selectionPressure, 1, 8)
+    || !integerInRange(adaptivePercent, 0, 100)
     || !integerInRange(settings.glueStrengthPercent, 44, 144)) {
     throw new Error('Saved run has invalid evolution settings.');
   }
@@ -118,6 +127,7 @@ export function validateRunSnapshot(snapshot, topology) {
       mutationPercent: settings.mutationPercent,
       mutationStrengthPercent,
       selectionPressure,
+      adaptivePercent,
       glueStrengthPercent: settings.glueStrengthPercent,
     },
     phase: activeIndex < 0 ? 'generation-complete'

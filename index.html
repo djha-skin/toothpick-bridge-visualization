@@ -108,15 +108,19 @@
 
             <label class="control-label" for="mutation-control"><span>Mutation rate</span><output id="mutation-value" for="mutation-control">8%</output></label>
             <input id="mutation-control" type="range" min="1" max="30" value="8" step="1">
-            <p class="hint">Chance that each genome value changes.</p>
+            <p class="hint">Chance of a geometry or connection mutation.</p>
 
             <label class="control-label" for="mutation-strength-control"><span>Mutation strength</span><output id="mutation-strength-value" for="mutation-strength-control">18%</output></label>
             <input id="mutation-strength-control" type="range" min="5" max="30" value="18" step="1">
-            <p class="hint">Maximum step for a changed gene; higher values explore more widely.</p>
+            <p class="hint">How far a joint can move; higher values explore more widely.</p>
 
             <label class="control-label" for="selection-pressure-control"><span>Selection pressure</span><output id="selection-pressure-value" for="selection-pressure-control">3</output></label>
             <input id="selection-pressure-control" type="range" min="1" max="8" value="3" step="1">
             <p class="hint">Tournament size: lower keeps more variety; higher favors top scores.</p>
+
+            <label class="control-label" for="adaptive-control"><span>Population response</span><output id="adaptive-value" for="adaptive-control">25%</output></label>
+            <input id="adaptive-control" type="range" min="0" max="100" value="25" step="5">
+            <p class="hint">Grow when average load improves, shrink when it falls. Bigger populations take smaller mutation steps. Small changes are ignored; 0 turns this response off.</p>
 
             <label class="control-label" for="glue-control"><span>Glue joint strength</span><output id="glue-value" for="glue-control">44% of wood tension (~53 N)</output></label>
             <input id="glue-control" type="range" min="44" max="144" value="44" step="1">
@@ -164,17 +168,23 @@
           <div class="population-notes">
             <span class="population-note" id="population-note">Select a bridge to inspect it</span>
             <span class="population-note" id="diversity-note">Genetic diversity: —</span>
+            <span class="population-note" id="growth-note"></span>
           </div>
         </div>
         <div class="population-content">
+          <div><nav id="candidate-pages" class="button-row" aria-label="Candidate pages" hidden><button id="candidate-prev" class="text-button" type="button">Previous 48</button><span id="candidate-page-status"></span><button id="candidate-next" class="text-button" type="button">Next 48</button></nav>
           <div class="population-grid" id="population-grid" aria-label="Bridge candidates in the current generation">
             <p class="empty-population">Start the experiment to see the first bridge designs.</p>
           </div>
+          </div>
           <aside class="leaderboard-panel" aria-labelledby="leaderboard-heading">
-            <p class="eyebrow" id="leaderboard-heading">TOP BRIDGES</p>
+            <p class="eyebrow" id="leaderboard-heading">TOP BY FITNESS</p>
+            <p class="hint">Numbers show raw load.</p>
             <ol class="leaderboard" id="leaderboard">
               <li class="leaderboard-empty">Scores appear after testing.</li>
             </ol>
+            <p class="eyebrow" id="species-heading">SHAPE SPECIES</p>
+            <ul class="leaderboard" id="species-list" aria-labelledby="species-heading"></ul>
           </aside>
         </div>
       </section>
@@ -182,6 +192,7 @@
       <details class="panel about-panel" id="about">
         <summary>How this experiment works</summary>
         <div class="about-copy">
+          <p>Fitness mostly rewards load held, with a small cost of 0.002 kg per toothpick length of installed material. Displayed load remains unadjusted. Shape species keep different designs breeding. Population can grow when average load improves and shrink when it falls. Larger populations take smaller mutation steps.</p>
           <p>The simulator models a 2D truss on a fixed eight-toothpick span, with a load at the center. The bottom stays flat and connected, but joints, connections, and triangle sizes can evolve. Triangles grow outward rather than being filled with smaller triangles, and nearly flat braces are rejected. Each distinct edge is one stick, including when it is shared by two triangles. A stick must be 0.4 to 1 toothpick long, and the evolved side profile may use at most 200. Crowded outer tips are simplified when possible; otherwise those shapes are rejected. Before each load test, visible roof gaps get extra sticks where they fit without crossing other members. These sticks count toward the same 200-stick limit. Cross-struts aren't modeled. The solver uses the actual member lengths for force and buckling estimates.</p>
           <p>The glue control uses a provisional white-PVA/Elmer’s-style setting relative to the modeled wood strength. Its low-end default is adapted from a <a href="http://www.pisymphony.com/toothpick/GLUETEST/gluetest.html">0.4-inch lap-joint test</a> that reports an overall range across five glue products, not an Elmer’s-specific result. The model assumes identical lap area at every member end, axial tension as bond demand, and direct wood bearing in compression; it does not simulate peel, actual glue area, surface preparation, cure, or interacting multi-stick joints.</p>
           <p>This is an educational visualization, not an engineering tool. The displayed kg-equivalent loads use illustrative strength assumptions, not measured toothpick data. Real toothpicks, joints, glue, materials, and three-dimensional bracing behave differently from this simplified model; never use these results to design or certify a real structure.</p>

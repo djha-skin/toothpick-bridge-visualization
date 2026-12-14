@@ -1,14 +1,18 @@
 import { createInitialPopulation, createTopology, deriveBridge } from './bridge.mjs';
 import {
+  bestRawLoad,
   createNextGeneration,
+  MAX_POPULATION_SIZE,
+  planPopulation,
   evaluatePopulation,
+  effectiveMutationStrength,
   measurePopulationDiversity,
   rankEvaluations,
 } from './genetics.mjs';
 import { loadTestDurationMs, sampleLoadTest } from './playback.mjs';
 import { drawBridge } from './renderer.mjs';
 import { DEFAULT_MATERIAL } from './truss.mjs';
-import { updateGenerationHistory, updateSummary, renderPopulation } from './ui.mjs';
+import { updateGenerationHistory, updateSummary, renderPopulation, renderSpecies, CANDIDATE_PAGE_SIZE } from './ui.mjs';
 import { deleteSavedRun, hasSavedRun, loadRun, saveRun } from './persistence.mjs';
 
 const POPULATION_SIZE = 24;
@@ -19,12 +23,16 @@ const historyCanvas = document.querySelector('#history-canvas');
 const historyDescription = document.querySelector('#history-description');
 const populationGrid = document.querySelector('#population-grid');
 const leaderboard = document.querySelector('#leaderboard');
+const speciesList = document.querySelector('#species-list');
+const pages = document.querySelector('#candidate-pages');
+const diversityCache = new WeakMap();
 const seedInput = document.querySelector('#seed-input');
 const speedControl = document.querySelector('#speed-control');
 const mutationControl = document.querySelector('#mutation-control');
 const mutationStrengthControl = document.querySelector('#mutation-strength-control');
 const selectionPressureControl = document.querySelector('#selection-pressure-control');
 const glueControl = document.querySelector('#glue-control');
+const adaptiveControl = document.querySelector('#adaptive-control');
 const surpriseControl = document.querySelector('#surprise-toggle');
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
@@ -71,7 +79,9 @@ function makeGeneration(seed, generation, population) {
     replayProgress: 0,
     phase: 'preparing',
     autoRun: false,
-    history: state?.history ?? [],
+    history: [],
+    resizeNote: '',
+    cardPage: 0,
     lastTimestamp: null,
   };
 }
@@ -165,11 +175,11 @@ function testedEvaluations() {
 }
 
 function generationStats() {
-  const ranked = rankEvaluations(testedEvaluations());
-  if (!ranked.length) return { bestKg: Number.NaN, averageKg: Number.NaN };
-  const loads = ranked.map(item => item.result.maxStableLoadKg).filter(Number.isFinite);
+  const tested = testedEvaluations();
+  if (!tested.length) return { bestKg: Number.NaN, averageKg: Number.NaN };
+  const loads = tested.map(item => item.result.maxStableLoadKg).filter(Number.isFinite);
   return {
-    bestKg: ranked[0].result.maxStableLoadKg,
+    bestKg: bestRawLoad(tested),
     averageKg: loads.length ? loads.reduce((sum, value) => sum + value, 0) / loads.length : 0,
   };
 }
@@ -250,7 +260,8 @@ function render() {
     populationSize: state.population.length,
     runState: stateText,
   });
-  const diversity = measurePopulationDiversity(state.population);
+  if(!diversityCache.has(state.population)) diversityCache.set(state.population,measurePopulationDiversity(state.population));
+  const diversity=diversityCache.get(state.population);
   document.querySelector('#diversity-note').textContent =
     `Diversity: ${diversity.uniqueCount}/${state.population.length} unique · ${diversity.meanGeneDistancePercent.toFixed(1)}% gene spread`;
   surpriseControl.setAttribute('aria-pressed', String(surpriseMode));
@@ -261,7 +272,21 @@ function render() {
   document.querySelector('#population-note').textContent =
     `${completedCount} of ${state.population.length} bridges tested`;
   updateGenerationHistory(historyCanvas, historyDescription, state.history);
+  const maxPage=Math.ceil(state.population.length/CANDIDATE_PAGE_SIZE)-1;
+  const page=state.cardPage??Math.floor(state.selectedIndex/CANDIDATE_PAGE_SIZE);
+  pages.hidden=maxPage===0;
+  document.querySelector('#candidate-prev').disabled=page===0;
+  document.querySelector('#candidate-next').disabled=page>=maxPage;
+  document.querySelector('#candidate-page-status').textContent=`Bridges ${page*CANDIDATE_PAGE_SIZE+1}–${Math.min((page+1)*CANDIDATE_PAGE_SIZE,state.population.length)} of ${state.population.length}`;
+  const growth=planPopulation(state.population.length,state.history,Number(adaptiveControl.value));
+  const growthWords={improvement:'Average load improved',decline:'Average load fell'};
+  document.querySelector('#growth-note').textContent=state.phase==='generation-complete'&&growth.reason
+    ? `${growthWords[growth.reason]}: next generation has ${growth.size} bridges`
+    : state.resizeNote || (state.population.length===MAX_POPULATION_SIZE?`Population capped at ${MAX_POPULATION_SIZE}`:'');
+  updateMutationReadout();
+  renderSpecies(speciesList, state.evaluations, topology, state.testedCount);
   renderPopulation(populationGrid, leaderboard, state.evaluations, topology, {
+    page,
     selectedIndex: state.selectedIndex,
     activeIndex: state.phase === 'running' ? state.activeIndex : -1,
     testedCount: state.testedCount,
@@ -338,6 +363,7 @@ function startAnimation() {
   state.phase = 'running';
   state.autoRun = true;
   state.selectedIndex = state.activeIndex;
+  state.cardPage = Math.floor(state.selectedIndex/CANDIDATE_PAGE_SIZE);
   state.lastTimestamp = null;
   render();
   requestNextFrame();
@@ -354,13 +380,15 @@ function pauseAnimation() {
 
 function recordGeneration() {
   if (state.history.at(-1)?.generation === state.generation) return;
-  const ranked = rankEvaluations(state.evaluations);
-  const averageKg = state.evaluations.reduce((sum, item) => sum + item.result.maxStableLoadKg, 0) / state.evaluations.length;
+  const bestKg=bestRawLoad(state.evaluations);
+  const loads=state.evaluations.map(item=>item.result.maxStableLoadKg).filter(Number.isFinite);
+  const averageKg=loads.length?loads.reduce((sum,load)=>sum+load,0)/loads.length:0;
   state.history.push({
     generation: state.generation,
-    bestKg: ranked[0]?.result.maxStableLoadKg ?? 0,
+    bestKg,
     averageKg,
   });
+  if(state.history.length>1000) state.history.shift();
 }
 
 function finishGeneration() {
@@ -372,7 +400,7 @@ function finishGeneration() {
   state.phase = 'generation-complete';
   recordGeneration();
   const champion = rankEvaluations(state.evaluations)[0];
-  if (champion) state.selectedIndex = champion.index;
+  if (champion) {state.selectedIndex=champion.index;state.cardPage=Math.floor(champion.index/CANDIDATE_PAGE_SIZE);}
   state.lastTimestamp = null;
   render();
 
@@ -396,6 +424,7 @@ function completeCurrentCandidate(fromAnimation = false) {
   }
   state.activeIndex = state.testedCount;
   state.selectedIndex = state.activeIndex;
+  state.cardPage = Math.floor(state.selectedIndex/CANDIDATE_PAGE_SIZE);
   state.progress = 0;
   state.lastTimestamp = null;
   if (fromAnimation && state.autoRun) {
@@ -414,8 +443,9 @@ function advanceGenerationAndRun(autoRun = state.autoRun) {
   generationTimer = null;
   const mutationRate = Number(mutationControl.value) / 100;
   const mutationStrength = Number(mutationStrengthControl.value) / 100;
+  const {size,reason}=planPopulation(state.population.length,state.history,Number(adaptiveControl.value));
   const population = createNextGeneration(state.evaluations, topology, {
-    populationSize: state.population.length,
+    populationSize: size,
     eliteCount: ELITE_COUNT,
     tournamentSize: Number(selectionPressureControl.value),
     mutationRate,
@@ -425,6 +455,7 @@ function advanceGenerationAndRun(autoRun = state.autoRun) {
   });
   const next = makeGeneration(state.seed, state.generation + 1, population);
   next.history = state.history;
+  if(reason) next.resizeNote=`Population ${size>state.population.length?'grew':'shrank'} to ${size} after generation ${state.generation}`;
   next.autoRun = autoRun;
   state = next;
   void prepareGeneration(next, 'ready');
@@ -555,6 +586,7 @@ function saveCurrentRun() {
       mutationStrengthPercent: Number(mutationStrengthControl.value),
       selectionPressure: Number(selectionPressureControl.value),
       glueStrengthPercent: Number(glueControl.value),
+      adaptivePercent: Number(adaptiveControl.value),
     }, topology);
     updateRestoreAvailability();
     document.querySelector('#test-status').textContent = 'Run saved in this browser';
@@ -573,6 +605,8 @@ async function restoreSavedRun() {
     mutationStrengthControl.value = String(restored.settings.mutationStrengthPercent);
     selectionPressureControl.value = String(restored.settings.selectionPressure);
     glueControl.value = String(restored.settings.glueStrengthPercent);
+    adaptiveControl.value=String(restored.settings.adaptivePercent);
+    updateAdaptiveReadout();
     document.querySelector('#speed-value').textContent = `${speedControl.value}×`;
     document.querySelector('#mutation-value').textContent = `${mutationControl.value}%`;
     document.querySelector('#mutation-strength-value').textContent = `${mutationStrengthControl.value}%`;
@@ -648,7 +682,19 @@ function selectCandidate(index) {
     state.phase = state.testedCount >= state.population.length ? 'generation-complete' : 'paused';
   }
   state.selectedIndex = index;
+  state.cardPage = Math.floor(index/CANDIDATE_PAGE_SIZE);
   render();
+}
+
+function updateMutationReadout() {
+  const base=Number(mutationStrengthControl.value);
+  const actual=effectiveMutationStrength(base,state?.population.length??POPULATION_SIZE);
+  document.querySelector('#mutation-strength-value').textContent=Math.abs(actual-base)<.05
+    ? `${base}%`:`${base}% · ${actual.toFixed(1)}% effective`;
+}
+
+function updateAdaptiveReadout() {
+  document.querySelector('#adaptive-value').textContent=adaptiveControl.value==='0'?'Off':`${adaptiveControl.value}%`;
 }
 
 function bindControls() {
@@ -660,21 +706,22 @@ function bindControls() {
   document.querySelector('#save-run').addEventListener('click', saveCurrentRun);
   document.querySelector('#restore-run').addEventListener('click', restoreSavedRun);
   document.querySelector('#delete-saved-run').addEventListener('click', deleteCurrentSavedRun);
-  for (const container of [populationGrid, leaderboard]) {
+  document.querySelector('#candidate-prev').addEventListener('click',()=>{state.cardPage=Math.max(0,(state.cardPage??0)-1);render();});
+  document.querySelector('#candidate-next').addEventListener('click',()=>{state.cardPage=Math.min(Math.ceil(state.population.length/CANDIDATE_PAGE_SIZE)-1,(state.cardPage??0)+1);render();});
+  for (const container of [populationGrid, leaderboard, speciesList]) {
     container.addEventListener('click', event => {
       const button = event.target.closest('[data-select-index]');
       if (button) selectCandidate(Number(button.dataset.selectIndex));
     });
   }
+  adaptiveControl.addEventListener('input',()=>{updateAdaptiveReadout();render();});
   speedControl.addEventListener('input', () => {
     document.querySelector('#speed-value').textContent = `${speedControl.value}×`;
   });
   mutationControl.addEventListener('input', () => {
     document.querySelector('#mutation-value').textContent = `${mutationControl.value}%`;
   });
-  mutationStrengthControl.addEventListener('input', () => {
-    document.querySelector('#mutation-strength-value').textContent = `${mutationStrengthControl.value}%`;
-  });
+  mutationStrengthControl.addEventListener('input',updateMutationReadout);
   selectionPressureControl.addEventListener('input', () => {
     document.querySelector('#selection-pressure-value').textContent = selectionPressureControl.value;
   });
