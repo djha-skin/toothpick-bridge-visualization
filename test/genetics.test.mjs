@@ -225,3 +225,10 @@ test('weak species lose their protected slots after five generations but still c
     createNextGeneration(members, topology, {...options, seed: `ordinary-${i}`, generation: 2010, tournamentSize: 1})
   )), 'a weak bridge can still be selected in a global tournament');
 });
+
+test('the configured cap takes precedence over disabled or positive adaptive growth',()=>{
+  assert.deepEqual(planPopulation(48,[],0,32),{size:32,reason:'cap'});
+  assert.equal(planPopulation(31,[{generation:1,averageKg:1},{generation:2,averageKg:2}],100,32).size,32);
+  assert.equal(planPopulation(32,[{generation:1,averageKg:1},{generation:2,averageKg:2}],100,32).size,32);
+  assert.throws(()=>planPopulation(32,[],0,23),/Population cap/);
+});

@@ -31,7 +31,10 @@ export function bestRawLoad(evaluations) {
 }
 
 // A single controller responds only to completed raw generation means.
-export function planPopulation(size,history,adaptivePercent=DEFAULT_ADAPTIVE_PERCENT) {
+export function planPopulation(size,history,adaptivePercent=DEFAULT_ADAPTIVE_PERCENT,maxPopulationSize=MAX_POPULATION_SIZE) {
+  if (!Number.isInteger(maxPopulationSize) || maxPopulationSize < MIN_POPULATION_SIZE || maxPopulationSize > MAX_POPULATION_SIZE)
+    throw new RangeError("Population cap must be between 24 and 192.");
+  if (size > maxPopulationSize) return {size:maxPopulationSize,reason:"cap"};
   const same={size, reason:null};
   const latest=history.at(-1), previous=history.at(-2);
   if(!latest||!previous||latest.generation-previous.generation!==1||latest.autoBrace!==previous.autoBrace||adaptivePercent<=0) return same;
@@ -40,7 +43,7 @@ export function planPopulation(size,history,adaptivePercent=DEFAULT_ADAPTIVE_PER
   if(Math.abs(change)<.03||Math.abs(relative)<.03) return same;
   const limit=Math.floor(size*.1);
   const delta=Math.max(-limit,Math.min(limit,Math.sign(relative)*Math.round(size*(adaptivePercent/100)*Math.abs(relative))));
-  const next=Math.max(MIN_POPULATION_SIZE,Math.min(MAX_POPULATION_SIZE,size+delta));
+  const next=Math.max(MIN_POPULATION_SIZE,Math.min(maxPopulationSize,size+delta));
   return next===size?same:{size:next,reason:next>size?'improvement':'decline'};
 }
 

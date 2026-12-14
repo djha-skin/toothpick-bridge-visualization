@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialPopulation, createTopology } from '../src/bridge.mjs';
-import { deleteSavedRun, hasSavedRun, loadRun, RUN_STORAGE_KEY, saveRun, validateRunSnapshot } from '../src/persistence.mjs';
+import { deleteSavedRun, hasSavedRun, loadRun, RUN_STORAGE_KEY, saveRun, validateRunSnapshot, serializeRun, parseRunFile, runFileName } from '../src/persistence.mjs';
 
 function memoryStorage() {
   const data = new Map();
@@ -48,6 +48,7 @@ test('saved runs round-trip genomes, paused progress, history, and settings loca
     selectionPressure: 6,
     adaptivePercent: 25,
     autoBrace: false,
+    maxPopulationSize: 192,
     glueStrengthPercent: 122,
   });
 
@@ -84,6 +85,7 @@ test('saved-run loader rejects damaged, incompatible, and malformed snapshots', 
     selectionPressure: 3,
     adaptivePercent: 25,
     autoBrace: false,
+    maxPopulationSize: 192,
     glueStrengthPercent: 44,
   });
 
@@ -161,4 +163,23 @@ test('the bracing setting and scoring mode survive restore, and legacy saves def
   assert.equal(validateRunSnapshot(legacy).settings.autoBrace,false);
   legacy.settings.autoBrace='true';
   assert.throws(()=>validateRunSnapshot(legacy),/invalid evolution settings/);
+});
+
+test('portable JSON round-trips the complete run and validates invalid imports', () => {
+  const t=createTopology({autoBrace:true,toothpickMm:63.5}), run=makeRun(t);
+  run.seed='Pine Creek / West';
+  run.speciesFirstSeen=new Map([['Low truss',1]]);
+  const payload=serializeRun(run,{maxPopulationSize:32},t);
+  const imported=parseRunFile(payload);
+  assert.equal(runFileName(run),'bridge-lab-pine-creek-west-gen-3.json');
+  assert.equal(imported.toothpickMm,63.5);
+  assert.deepEqual(imported.population,run.population);
+  assert.equal(imported.settings.maxPopulationSize,32);
+  assert.equal(imported.settings.autoBrace,true);
+  assert.equal(imported.progress,run.progress);
+  assert.deepEqual(imported.speciesFirstSeen,run.speciesFirstSeen);
+  assert.throws(()=>parseRunFile('not json'),/not readable JSON/);
+  assert.throws(()=>parseRunFile(' '.repeat(2*1024*1024+1)),/larger than 2 MB/);
+  const bad=JSON.parse(payload); bad.settings.maxPopulationSize=193;
+  assert.throws(()=>parseRunFile(JSON.stringify(bad)),/invalid evolution settings/);
 });

@@ -3,6 +3,7 @@ import {
   bestRawLoad,
   createNextGeneration,
   MAX_POPULATION_SIZE,
+  MIN_POPULATION_SIZE,
   planPopulation,
   evaluatePopulation,
   effectiveMutationStrength,
@@ -14,7 +15,7 @@ import { loadTestDurationMs, sampleLoadTest } from './playback.mjs';
 import { drawBridge } from './renderer.mjs';
 import { DEFAULT_MATERIAL } from './truss.mjs';
 import { updateGenerationHistory, updateSummary, renderPopulation, renderSpecies, CANDIDATE_PAGE_SIZE } from './ui.mjs';
-import { deleteSavedRun, hasSavedRun, loadRun, saveRun } from './persistence.mjs';
+import { deleteSavedRun, hasSavedRun, loadRun, MAX_RUN_FILE_BYTES, parseRunFile, runFileName, saveRun, serializeRun } from './persistence.mjs';
 
 const POPULATION_SIZE = 24;
 const ELITE_COUNT = 2;
@@ -36,10 +37,14 @@ const selectionPressureControl = document.querySelector('#selection-pressure-con
 const glueControl = document.querySelector('#glue-control');
 const braceControl = document.querySelector('#brace-control');
 const adaptiveControl = document.querySelector('#adaptive-control');
+const capControl = document.querySelector('#population-cap');
+const runFileInput = document.querySelector('#import-run-file');
+const runFileStatus = document.querySelector('#run-file-status');
 const surpriseControl = document.querySelector('#surprise-toggle');
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
 let state;
+let populationCap = MAX_POPULATION_SIZE;
 let surpriseMode = false;
 let animationId = null;
 let generationTimer = null;
@@ -335,11 +340,11 @@ function render() {
   document.querySelector('#candidate-prev').disabled=page===0;
   document.querySelector('#candidate-next').disabled=page>=maxPage;
   document.querySelector('#candidate-page-status').textContent=`Bridges ${page*CANDIDATE_PAGE_SIZE+1}–${Math.min((page+1)*CANDIDATE_PAGE_SIZE,state.population.length)} of ${state.population.length}`;
-  const growth=planPopulation(state.population.length,state.history,Number(adaptiveControl.value));
-  const growthWords={improvement:'Average load improved',decline:'Average load fell'};
+  const growth=planPopulation(state.population.length,state.history,Number(adaptiveControl.value),populationCap);
+  const growthWords={improvement:'Average load improved',decline:'Average load fell',cap:'Population cap applied'};
   document.querySelector('#growth-note').textContent=state.phase==='generation-complete'&&growth.reason
     ? `${growthWords[growth.reason]}: next generation has ${growth.size} bridges`
-    : state.resizeNote || (state.population.length===MAX_POPULATION_SIZE?`Population capped at ${MAX_POPULATION_SIZE}`:'');
+    : state.resizeNote || (state.population.length===populationCap?`Population capped at ${populationCap}`:'');
   updateMutationReadout();
   renderSpecies(speciesList, state.evaluations, topology, completedCount);
   renderPopulation(populationGrid, leaderboard, state.evaluations, topology, {
@@ -500,7 +505,7 @@ function advanceGenerationAndRun(autoRun = state.autoRun) {
   generationTimer = null;
   const mutationRate = Number(mutationControl.value) / 100;
   const mutationStrength = Number(mutationStrengthControl.value) / 100;
-  const {size,reason}=planPopulation(state.population.length,state.history,Number(adaptiveControl.value));
+  const {size,reason}=planPopulation(state.population.length,state.history,Number(adaptiveControl.value),populationCap);
   recordSpeciesDebuts(state.speciesFirstSeen, state.evaluations, topology, state.generation);
   const population = createNextGeneration(state.evaluations, topology, {
     populationSize: size,
@@ -638,16 +643,21 @@ function handleReplay() {
   requestNextFrame();
 }
 
+function runSettings() {
+  return {
+    speed: Number(speedControl.value),
+    mutationPercent: Number(mutationControl.value),
+    mutationStrengthPercent: Number(mutationStrengthControl.value),
+    selectionPressure: Number(selectionPressureControl.value),
+    glueStrengthPercent: Number(glueControl.value),
+    adaptivePercent: Number(adaptiveControl.value),
+    maxPopulationSize: populationCap,
+  };
+}
+
 function saveCurrentRun() {
   try {
-    saveRun(window.localStorage, state, {
-      speed: Number(speedControl.value),
-      mutationPercent: Number(mutationControl.value),
-      mutationStrengthPercent: Number(mutationStrengthControl.value),
-      selectionPressure: Number(selectionPressureControl.value),
-      glueStrengthPercent: Number(glueControl.value),
-      adaptivePercent: Number(adaptiveControl.value),
-    }, topology);
+    saveRun(window.localStorage, state, runSettings(), topology);
     updateRestoreAvailability();
     document.querySelector('#test-status').textContent = 'Run saved in this browser';
   } catch (error) {
@@ -655,50 +665,90 @@ function saveCurrentRun() {
   }
 }
 
+async function applyRestoredRun(restored) {
+  cancelPendingWork();
+  topology=createTopology({toothpickMm:restored.toothpickMm,autoBrace:restored.settings.autoBrace});
+  braceControl.checked = topology.autoBrace;
+  stockInput.value=String(topology.toothpickMm);
+  surpriseMode = false;
+  speedControl.value = String(restored.settings.speed);
+  mutationControl.value = String(restored.settings.mutationPercent);
+  mutationStrengthControl.value = String(restored.settings.mutationStrengthPercent);
+  selectionPressureControl.value = String(restored.settings.selectionPressure);
+  glueControl.value = String(restored.settings.glueStrengthPercent);
+  adaptiveControl.value=String(restored.settings.adaptivePercent);
+  populationCap=restored.settings.maxPopulationSize;
+  capControl.value=String(populationCap);
+  updateAdaptiveReadout();
+  document.querySelector('#speed-value').textContent = `${speedControl.value}×`;
+  document.querySelector('#mutation-value').textContent = `${mutationControl.value}%`;
+  document.querySelector('#mutation-strength-value').textContent = `${mutationStrengthControl.value}%`;
+  document.querySelector('#selection-pressure-value').textContent = selectionPressureControl.value;
+  updateGlueReadout();
+  seedInput.value = restored.seed;
+  const restoredPhase = restored.phase;
+  state = {
+    ...restored,
+    evaluations: placeholderEvaluations(restored.population),
+    phase: 'preparing',
+    replayProgress: 0,
+    cardPage: Math.floor(restored.selectedIndex / CANDIDATE_PAGE_SIZE),
+    autoRun: false,
+    lastTimestamp: null,
+  };
+  const targetState = state;
+  render();
+  targetState.evaluations = await evaluatePopulationOffThread(restored.population);
+  if (state !== targetState) return false;
+  targetState.phase = restoredPhase;
+  if (restoredPhase === 'generation-complete') recordGeneration(true);
+  render();
+  return true;
+}
+
 async function restoreSavedRun() {
   try {
-    const restored = loadRun(window.localStorage);
-    cancelPendingWork();
-    topology=createTopology({toothpickMm:restored.toothpickMm,autoBrace:restored.settings.autoBrace});
-    braceControl.checked = topology.autoBrace;
-    stockInput.value=String(topology.toothpickMm);
-    surpriseMode = false;
-    speedControl.value = String(restored.settings.speed);
-    mutationControl.value = String(restored.settings.mutationPercent);
-    mutationStrengthControl.value = String(restored.settings.mutationStrengthPercent);
-    selectionPressureControl.value = String(restored.settings.selectionPressure);
-    glueControl.value = String(restored.settings.glueStrengthPercent);
-    adaptiveControl.value=String(restored.settings.adaptivePercent);
-    updateAdaptiveReadout();
-    document.querySelector('#speed-value').textContent = `${speedControl.value}×`;
-    document.querySelector('#mutation-value').textContent = `${mutationControl.value}%`;
-    document.querySelector('#mutation-strength-value').textContent = `${mutationStrengthControl.value}%`;
-    document.querySelector('#selection-pressure-value').textContent = selectionPressureControl.value;
-    updateGlueReadout();
-    seedInput.value = restored.seed;
-    const restoredPhase = restored.phase;
-    state = {
-      ...restored,
-      evaluations: placeholderEvaluations(restored.population),
-      phase: 'preparing',
-      replayProgress: 0,
-      autoRun: false,
-      lastTimestamp: null,
-    };
-    const targetState = state;
-    render();
-    targetState.evaluations = await evaluatePopulationOffThread(restored.population);
-    if (state !== targetState) return;
-    targetState.phase = restoredPhase;
-    if (restoredPhase === 'generation-complete') recordGeneration(true);
-    render();
-    document.querySelector('#test-status').textContent = 'Saved run restored';
-    if (targetState.autoRun && surpriseMode) {
-      if (targetState.phase === 'generation-complete') advanceGenerationAndRun(true);
-      else fastCompleteGeneration();
+    if (await applyRestoredRun(loadRun(window.localStorage))) {
+      document.querySelector('#test-status').textContent = 'Saved run restored';
     }
   } catch (error) {
     document.querySelector('#test-status').textContent = error.message || 'Could not restore the saved run.';
+  }
+}
+
+function exportCurrentRun() {
+  try {
+    const file = new Blob([serializeRun(state, runSettings(), topology)], {type:'application/json'});
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = runFileName(state);
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    runFileStatus.textContent = `Download requested: ${link.download}`;
+  } catch (error) {
+    runFileStatus.textContent = error.message || 'Could not export this run.';
+  }
+}
+
+async function importRunFile() {
+  const file = runFileInput.files?.[0];
+  runFileInput.value = '';
+  if (!file) return;
+  const button = document.querySelector('#import-run');
+  button.disabled = true;
+  try {
+    if (file.size > MAX_RUN_FILE_BYTES) throw new Error('Run file is larger than 2 MB.');
+    const restored = parseRunFile(await file.text());
+    if (await applyRestoredRun(restored)) {
+      runFileStatus.textContent = `Imported generation ${restored.generation} from ${file.name}.`;
+    }
+  } catch (error) {
+    runFileStatus.textContent = error.message || 'Could not import this run.';
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -769,6 +819,9 @@ function bindControls() {
   document.querySelector('#new-run').addEventListener('click', () => startNewRun(seedInput.value));
   document.querySelector('#save-run').addEventListener('click', saveCurrentRun);
   document.querySelector('#restore-run').addEventListener('click', restoreSavedRun);
+  document.querySelector('#export-run').addEventListener('click', exportCurrentRun);
+  document.querySelector('#import-run').addEventListener('click', () => runFileInput.click());
+  runFileInput.addEventListener('change', importRunFile);
   document.querySelector('#delete-saved-run').addEventListener('click', deleteCurrentSavedRun);
   document.querySelector('#candidate-prev').addEventListener('click',()=>{state.cardPage=Math.max(0,(state.cardPage??0)-1);render();});
   document.querySelector('#candidate-next').addEventListener('click',()=>{state.cardPage=Math.min(Math.ceil(state.population.length/CANDIDATE_PAGE_SIZE)-1,(state.cardPage??0)+1);render();});
@@ -779,6 +832,12 @@ function bindControls() {
     });
   }
   adaptiveControl.addEventListener('input',()=>{updateAdaptiveReadout();render();});
+  capControl.addEventListener('change', () => {
+    const value = capControl.valueAsNumber;
+    if (Number.isFinite(value)) populationCap = Math.max(MIN_POPULATION_SIZE, Math.min(MAX_POPULATION_SIZE, Math.round(value)));
+    capControl.value = String(populationCap);
+    render();
+  });
   speedControl.addEventListener('input', () => {
     document.querySelector('#speed-value').textContent = `${speedControl.value}×`;
   });
@@ -798,6 +857,7 @@ function bindControls() {
 export function bootApp() {
   bindControls();
   braceControl.checked = topology.autoBrace;
+  capControl.value = String(populationCap);
   state = makeGeneration(seedInput.value, 1, createInitialPopulation(POPULATION_SIZE, seedInput.value, topology));
   state.history = [];
   updateRestoreAvailability();

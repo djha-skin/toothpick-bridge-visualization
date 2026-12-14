@@ -1,7 +1,8 @@
 import { createTopology, DEFAULT_BRIDGE_CONFIG, MAX_GENOME_LENGTH, validateBridge } from './bridge.mjs';
-import { DEFAULT_ADAPTIVE_PERCENT, MAX_POPULATION_SIZE } from './genetics.mjs';
+import { DEFAULT_ADAPTIVE_PERCENT, MAX_POPULATION_SIZE, MIN_POPULATION_SIZE } from './genetics.mjs';
 
 export const RUN_STORAGE_KEY = 'toothpick-bridge-lab:run:v1';
+export const MAX_RUN_FILE_BYTES = 2 * 1024 * 1024;
 export const RUN_SCHEMA_VERSION = 11;
 export const RUN_MODEL_VERSION = 'freeform-buildable-mm-triangles-v8';
 
@@ -40,6 +41,7 @@ export function createRunSnapshot(run, settings = {}, topology) {
       glueStrengthPercent: Number(settings.glueStrengthPercent ?? 44),
       adaptivePercent: Number(settings.adaptivePercent ?? DEFAULT_ADAPTIVE_PERCENT),
       autoBrace: topology.autoBrace,
+      maxPopulationSize: Number(settings.maxPopulationSize ?? MAX_POPULATION_SIZE),
     },
   };
 }
@@ -127,11 +129,13 @@ export function validateRunSnapshot(snapshot, topology) {
   const selectionPressure = settings?.selectionPressure ?? 3;
   const adaptivePercent = settings?.adaptivePercent ?? DEFAULT_ADAPTIVE_PERCENT;
   const autoBrace = settings?.autoBrace === undefined ? DEFAULT_BRIDGE_CONFIG.autoBrace : settings.autoBrace;
+  const maxPopulationSize = settings?.maxPopulationSize === undefined ? MAX_POPULATION_SIZE : settings.maxPopulationSize;
   if (!settings || typeof autoBrace !== 'boolean' || !integerInRange(settings.speed, 1, 8)
     || !integerInRange(settings.mutationPercent, 1, 30)
     || !integerInRange(mutationStrengthPercent, 5, 30)
     || !integerInRange(selectionPressure, 1, 8)
     || !integerInRange(adaptivePercent, 0, 100)
+    || !integerInRange(maxPopulationSize, MIN_POPULATION_SIZE, MAX_POPULATION_SIZE)
     || !integerInRange(settings.glueStrengthPercent, 44, 144)) {
     throw new Error('Saved run has invalid evolution settings.');
   }
@@ -154,6 +158,7 @@ export function validateRunSnapshot(snapshot, topology) {
       selectionPressure,
       adaptivePercent,
       autoBrace,
+      maxPopulationSize,
       glueStrengthPercent: settings.glueStrengthPercent,
     },
     phase: activeIndex < 0 ? 'generation-complete'
@@ -161,9 +166,29 @@ export function validateRunSnapshot(snapshot, topology) {
   };
 }
 
+export function serializeRun(run, settings, topology) {
+  return JSON.stringify(createRunSnapshot(run, settings, topology));
+}
+
+export function parseRunFile(serialized) {
+  if (typeof serialized !== 'string') throw new TypeError('Expected a Bridge Lab JSON file.');
+  if (serialized.length > MAX_RUN_FILE_BYTES) throw new Error('Run file is larger than 2 MB.');
+  let snapshot;
+  try {
+    snapshot = JSON.parse(serialized.replace(/^\uFEFF/, ''));
+  } catch {
+    throw new Error('This file is not readable JSON.');
+  }
+  return validateRunSnapshot(snapshot);
+}
+
+export function runFileName(run) {
+  const seed = String(run.seed).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+  return `bridge-lab-${seed || 'run'}-gen-${run.generation}.json`;
+}
+
 export function saveRun(storage, run, settings, topology) {
-  const snapshot = createRunSnapshot(run, settings, topology);
-  storage.setItem(RUN_STORAGE_KEY, JSON.stringify(snapshot));
+  storage.setItem(RUN_STORAGE_KEY, serializeRun(run, settings, topology));
 }
 
 export function loadRun(storage, topology) {

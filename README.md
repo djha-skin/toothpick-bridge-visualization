@@ -30,6 +30,8 @@ npm test
 - **Experiment seed / New run** — reset to a reproducible starting population. The same seed and settings produce the same genomes and scores.
 - **Select a bridge / Replay test** — inspect a candidate or replay its recorded load-to-failure result.
 - **Save run / Restore saved / Delete saved** — store a versioned snapshot in this browser's `localStorage`. No run data is uploaded.
+- **Export run / Import run** — download or load a portable JSON checkpoint without changing the browser save slot.
+- **Maximum population** — cap the next generation between 24 and 192 (default 192) even when adaptive growth is off. The cap travels with the checkpoint.
 
 The population contains 24 candidates. Evolution uses tournament selection, two elites, and a seeded pseudo-random generator. The genome stores joint coordinates and a variable set of links rather than a fixed mesh. Mutations reconstruct joints from two legal stick lengths, grow triangles outward from boundary edges, and remove or retriangulate eligible joints. Crossover accepts donor positions only if all the resulting members match the cutting stock. Each new run is repeatable with the same seed and settings. The diversity readout measures genotype differences, not structural quality. Runs from before measured stock lengths cannot be restored; start a new run on this model. A load-ranked upper-braced candidate is retained when global elites are all shallow, giving deeper shapes a chance without changing how bridges are scored.
 
