@@ -1,5 +1,5 @@
-import { cloneGenome, createInitialPopulation, decodeGenome, genomeKey, validateBridge } from './bridge.mjs';
-import { createRandom, randomInt, shuffle } from './random.mjs';
+import { cloneGenome, createInitialPopulation, decodeGenome, genomeKey, mutateGraph, crossoverGraphs, validateBridge } from './bridge.mjs';
+import { createRandom, shuffle } from './random.mjs';
 import { evaluateBridge } from './truss.mjs';
 
 export const DEFAULT_GA_CONFIG = Object.freeze({
@@ -52,9 +52,6 @@ export function normalizeGenome(genome, topology) {
   if (!(genome instanceof Uint16Array) && !Array.isArray(genome)) {
     throw new TypeError('Genome must be a Uint16Array or an array of integer genes');
   }
-  if (genome.length !== topology.baselineGenome.length) {
-    throw new RangeError(`Expected ${topology.baselineGenome.length} genes, received ${genome.length}`);
-  }
   for (const gene of genome) {
     if (!Number.isInteger(gene) || gene < 0 || gene > GENE_MAX) {
       throw new RangeError('Genome genes must be integers between 0 and 65535');
@@ -72,30 +69,6 @@ function tournamentWinner(evaluations, random, tournamentSize, excludedIndex = -
   const draws = Math.min(pool.length, tournamentSize);
   const selected = shuffle(pool, random).slice(0, draws);
   return selected.sort(compareEvaluations)[0];
-}
-
-function crossover(first, second, random) {
-  const child = new Uint16Array(first.length);
-  for (let index = 0; index < first.length; index += 1) {
-    child[index] = random() < 0.5 ? first[index] : second[index];
-  }
-  return child;
-}
-
-function mutate(genome, mutationRate, mutationStrength, random) {
-  const child = cloneGenome(genome);
-  const maxDelta = Math.max(1, Math.round(GENE_MAX * mutationStrength));
-  const minDelta = Math.max(1, Math.round(maxDelta * 0.25));
-  for (let index = 0; index < child.length; index += 1) {
-    if (random() >= mutationRate) continue;
-    const direction = random() < 0.5 ? -1 : 1;
-    const delta = randomInt(random, minDelta, maxDelta) * direction;
-    const mutated = Math.max(0, Math.min(GENE_MAX, child[index] + delta));
-    child[index] = mutated === child[index]
-      ? Math.max(0, Math.min(GENE_MAX, child[index] - delta))
-      : mutated;
-  }
-  return child;
 }
 
 /**
@@ -137,8 +110,10 @@ export function createNextGeneration(evaluations, topology, options = {}) {
   while (next.length < populationSize) {
     const parentA = tournamentWinner(rankedByIndex, random, tournamentSize);
     const parentB = tournamentWinner(rankedByIndex, random, tournamentSize, parentA.index);
-    const child = crossover(parentA.genome, parentB.genome, random);
-    next.push(normalizeGenome(mutate(child, mutationRate, mutationStrength, random), topology));
+    let child = crossoverGraphs(parentA.genome, parentB.genome, topology, random);
+    for (let i = 0; i < 12; i++) if (random() < mutationRate)
+      child = mutateGraph(child, topology, random, mutationStrength * 2);
+    next.push(child);
   }
   return next;
 }
@@ -157,7 +132,7 @@ export function measurePopulationDiversity(population) {
       for (let gene = 0; gene < length; gene += 1) {
         distance += Math.abs(left[gene] - right[gene]) / GENE_MAX;
       }
-      totalDistance += length ? distance / length : 0;
+      totalDistance += (distance + Math.abs(population[first].length - population[second].length)) / Math.max(1, population[first].length, population[second].length);
       pairCount += 1;
     }
   }
