@@ -1,14 +1,14 @@
 <!doctype html>
-<html data-build="1f9ba817a40ab323b39b018d1e9c2b3258baf48c" lang="en">
+<html data-build="5a13bf4db466e7147d14e6ae9c94cd5ae56fbe37" lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#101416">
     <meta name="description" content="Watch a genetic algorithm evolve toothpick truss bridges under an increasing load.">
     <title>Bridge Lab — Toothpick Evolution</title>
-    <link rel="icon" type="image/svg+xml" href="./releases/1f9ba817a40ab323b39b018d1e9c2b3258baf48c/favicon.svg">
-    <link rel="stylesheet" href="./releases/1f9ba817a40ab323b39b018d1e9c2b3258baf48c/styles.css">
-    <script type="module" src="./releases/1f9ba817a40ab323b39b018d1e9c2b3258baf48c/src/main.mjs"></script>
+    <link rel="icon" type="image/svg+xml" href="./releases/5a13bf4db466e7147d14e6ae9c94cd5ae56fbe37/favicon.svg">
+    <link rel="stylesheet" href="./releases/5a13bf4db466e7147d14e6ae9c94cd5ae56fbe37/styles.css">
+    <script type="module" src="./releases/5a13bf4db466e7147d14e6ae9c94cd5ae56fbe37/src/main.mjs"></script>
   </head>
   <body>
     <header class="site-header">
@@ -123,6 +123,12 @@
             <input id="adaptive-control" type="range" min="0" max="100" value="25" step="5">
             <p class="hint">Grow when average load improves, shrink when it falls. Bigger populations take smaller mutation steps. Small changes are ignored; 0 turns this response off.</p>
 
+            <label class="control-label checkbox-control" for="brace-control">
+              <input id="brace-control" type="checkbox" aria-describedby="brace-hint">
+              <span>Automatic triangle bracing</span>
+            </label>
+            <p class="hint" id="brace-hint">Off by default. Changing this pauses evolution and retests the same bridges.</p>
+
             <label class="control-label" for="glue-control"><span>Glue joint strength</span><output id="glue-value" for="glue-control">44% of wood tension (~53 N)</output></label>
             <input id="glue-control" type="range" min="44" max="144" value="44" step="1">
             <p class="hint">White-PVA/Elmer’s-style illustration at the low end of a broad 0.4-inch lap-joint range; not product-specific Elmer’s data.</p>
@@ -197,7 +203,7 @@
         <summary>How this experiment works</summary>
         <div class="about-copy">
           <p>Fitness mostly rewards load held, with a small cost of 0.002 kg per toothpick length of installed material. Displayed load remains unadjusted. Shape species keep different designs breeding. Population can grow when average load improves and shrink when it falls. Larger populations take smaller mutation steps.</p>
-          <p>The simulator models a 2D truss on a fixed eight-toothpick span, with a load at the center. The bottom stays flat and connected, but joints, connections, and panel sizes can evolve. Only three-sided panels can evolve. Nearly flat corners and bridges that fold under load without breaking a stick are rejected. Each distinct edge is one stick, including when it is shared by two triangles. A stick is a whole number of millimeters from 0.4 to 1 toothpick length, or a full uncut toothpick, and the evolved side profile may use at most 200. Crowded outer tips are simplified when possible; otherwise those shapes are rejected. Automatic braces close only empty triangular outline gaps that need one legal-length stick. They count toward the budget, weight, and cut list. Cross-struts aren't modeled. The solver uses the actual member lengths for force and buckling estimates.</p>
+          <p>The simulator models a 2D truss on a fixed eight-toothpick span, with a load at the center. The bottom stays flat and connected, but joints, connections, and panel sizes can evolve. Only three-sided panels can evolve. Nearly flat corners and bridges that fold under load without breaking a stick are rejected. Each distinct edge is one stick, including when it is shared by two triangles. A stick is a whole number of millimeters from 0.4 to 1 toothpick length, or a full uncut toothpick, and the evolved side profile may use at most 200. Crowded outer tips are simplified when possible; otherwise those shapes are rejected. When enabled, automatic braces close only empty triangular outline gaps that need one legal-length stick. They count toward the budget, weight, and cut list. Cross-struts aren't modeled. The solver uses the actual member lengths for force and buckling estimates.</p>
           <p>The glue control uses a provisional white-PVA/Elmer’s-style setting relative to the modeled wood strength. Its low-end default is adapted from a <a href="http://www.pisymphony.com/toothpick/GLUETEST/gluetest.html">0.4-inch lap-joint test</a> that reports an overall range across five glue products, not an Elmer’s-specific result. The model assumes identical lap area at every member end, axial tension as bond demand, and direct wood bearing in compression; it does not simulate peel, actual glue area, surface preparation, cure, or interacting multi-stick joints.</p>
           <p>This is an educational visualization, not an engineering tool. The displayed kg-equivalent loads use illustrative strength assumptions, not measured toothpick data. Real toothpicks, joints, glue, materials, and three-dimensional bracing behave differently from this simplified model; never use these results to design or certify a real structure.</p>
         </div>
