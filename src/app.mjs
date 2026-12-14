@@ -264,7 +264,6 @@ function renderStage() {
   if (isTested && evaluation.result.valid===false) description += ' It is unstable before any stick breaks.';
   else if (isTested) description += ` It held ${evaluation.result.maxStableLoadKg.toFixed(2)} kg-equivalent before ${firstFailureDescription(evaluation.result)} failed.`;
   else if (state.phase === 'running' && state.selectedIndex === state.activeIndex) description += ' Its center load is rising.';
-  else description += ' Its load test is queued.';
   document.querySelector('#bridge-description').textContent = description;
 
   let status = 'Ready for the first load test';

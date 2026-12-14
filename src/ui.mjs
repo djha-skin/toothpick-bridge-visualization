@@ -33,14 +33,14 @@ function makeCandidateCard(evaluation, topology, index, { selectedIndex, activeI
   const tested = index < testedCount;
   const isActive = index === activeIndex;
   const isSelected = index === selectedIndex;
-  const score = tested ? (evaluation.result.valid===false?'Unstable':formatLoad(evaluation.result.maxStableLoadKg)) : (isActive ? 'Testing…' : 'Queued');
+  const score = tested ? (evaluation.result.valid === false ? 'Unstable' : formatLoad(evaluation.result.maxStableLoadKg)) : '';
   const status = tested ? 'tested' : (isActive ? 'testing' : 'waiting');
   const button = document.createElement('button');
   button.type = 'button';
   button.className = `candidate-card${isSelected ? ' is-selected' : ''}${eliteIndices.has(index) ? ' is-elite' : ''}${tested && evaluation.result.collapsed ? ' is-failed' : ''}${isActive ? ' is-testing' : ''}`;
   button.dataset.selectIndex = String(index);
   button.setAttribute('aria-pressed', String(isSelected));
-  button.setAttribute('aria-label', `Bridge ${index + 1}, ${evaluation.result.stickCount} of ${topology.maxSticks} toothpicks, ${status}, ${score}. Select bridge.`);
+  button.setAttribute('aria-label', `Bridge ${index + 1}, ${evaluation.result.stickCount} of ${topology.maxSticks} toothpicks, ${status}${tested ? `, ${score}` : ''}. Select bridge.`);
   button.innerHTML = `${miniatureSvg(evaluation.genome, topology)}<span class="candidate-meta"><span>BR ${String(index + 1).padStart(2, '0')}</span><span>${evaluation.result.stickCount} / ${topology.maxSticks} sticks</span></span><span class="candidate-score">${score}</span>`;
   return button;
 }
