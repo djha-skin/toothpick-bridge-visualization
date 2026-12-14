@@ -5,7 +5,7 @@ import { countSticks, evaluatePopulation } from '../src/genetics.mjs';
 import { evaluateBridge } from '../src/truss.mjs';
 import { renderPopulation } from '../src/ui.mjs';
 
-const topology=createTopology();
+const topology=createTopology({autoBrace:true});
 function peaks(left=[45,45],right=[45,45]){
   const core=decodeGenome(topology.baselineGenome);
   const points=core.nodes.map(n=>[n.x,n.y]);
@@ -67,10 +67,14 @@ test('outer tips too close for use are still rejected when no legal repair fits'
 
 test('the pass skips over-budget and off-size braces without changing the genome',()=>{
   const {genome}=peaks();
-  const cap=createTopology({maxSticks:35});
+  const cap=createTopology({maxSticks:35,autoBrace:true});
+  const off=createTopology();
+  assert.equal(off.autoBrace,false);
+  assert.equal(deriveBridge(genome,off).braceCount,0);
   assert.equal(deriveBridge(genome,cap).braceCount,0);
   assert.equal(deriveBridge(genome,topology).braceCount,1);
   assert.equal(deriveBridge(genome,cap).braceCount,0);
+  assert.equal(deriveBridge(genome,off).braceCount,0);
   const offSize=peaks([45,44],[44,45]).genome;
   assert.ok(validateBridge(offSize,topology).valid);
   assert.equal(deriveBridge(offSize,topology).braceCount,0);
@@ -115,7 +119,7 @@ test('the pass repeats only after a legal closure exposes another triangular gap
   assert.ok(expanded.members.some(({a,b})=>a===left&&b===right));
   assert.equal(expanded.faces.length,raw.faces.length+2);
   assert.ok(expanded.faces.every(face=>face.length===3));
-  const oneLeft=createTopology({maxSticks:raw.members.length+1});
+  const oneLeft=createTopology({maxSticks:raw.members.length+1,autoBrace:true});
   const limited=deriveBridge(genome,oneLeft);
   assert.equal(limited.braceCount,1);
   assert.ok(!limited.members.some(({a,b})=>a===left&&b===right));

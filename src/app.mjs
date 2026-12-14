@@ -34,6 +34,7 @@ const mutationControl = document.querySelector('#mutation-control');
 const mutationStrengthControl = document.querySelector('#mutation-strength-control');
 const selectionPressureControl = document.querySelector('#selection-pressure-control');
 const glueControl = document.querySelector('#glue-control');
+const braceControl = document.querySelector('#brace-control');
 const adaptiveControl = document.querySelector('#adaptive-control');
 const surpriseControl = document.querySelector('#surprise-toggle');
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
@@ -121,10 +122,11 @@ function createEvaluationWorker() {
 
 function evaluatePopulationOffThread(population) {
   const material = { glueStrengthRatio: Number(glueControl.value) / 100 };
+  const evaluationTopology = topology;
   const worker = createEvaluationWorker();
   if (!worker) {
     return new Promise(resolve => setTimeout(() => resolve(
-      evaluatePopulation(population, topology, undefined, { material }),
+      evaluatePopulation(population, evaluationTopology, undefined, { material }),
     ), 0));
   }
   const id = nextEvaluationId++;
@@ -133,11 +135,14 @@ function evaluatePopulationOffThread(population) {
     worker.postMessage({
       id,
       population: population.map(genome => Array.from(genome)),
-      topology: { span: topology.span, maxSticks: topology.maxSticks, toothpickMm: topology.toothpickMm },
+      topology: {
+        span: evaluationTopology.span, maxSticks: evaluationTopology.maxSticks,
+        toothpickMm: evaluationTopology.toothpickMm, autoBrace: evaluationTopology.autoBrace,
+      },
       material,
     });
   }).catch(() => new Promise(resolve => setTimeout(() => resolve(
-    evaluatePopulation(population, topology, undefined, { material }),
+    evaluatePopulation(population, evaluationTopology, undefined, { material }),
   ), 0)));
 }
 
@@ -148,6 +153,7 @@ async function prepareGeneration(targetState, phaseAfter = 'ready') {
     if (state !== targetState) return;
     targetState.evaluations = evaluations;
     targetState.phase = phaseAfter;
+    if (phaseAfter === 'generation-complete') recordGeneration(true);
     render();
     if (targetState.autoRun) {
       if (surpriseMode) fastCompleteGeneration();
@@ -165,7 +171,7 @@ async function prepareGeneration(targetState, phaseAfter = 'ready') {
 function startNewRun(seed) {
   let nextTopology;
   try {
-    nextTopology=createTopology({toothpickMm:stockInput.valueAsNumber});
+    nextTopology=createTopology({toothpickMm:stockInput.valueAsNumber,autoBrace:braceControl.checked});
   } catch(error) {
     document.querySelector('#test-status').textContent=error.message;
     stockInput.focus();
@@ -182,8 +188,27 @@ function startNewRun(seed) {
   void prepareGeneration(state);
 }
 
+function refreshBracing() {
+  if (topology.autoBrace === braceControl.checked) return;
+  cancelPendingWork();
+  surpriseMode = false;
+  topology = {...topology, autoBrace: braceControl.checked};
+  const complete = state.testedCount >= state.population.length;
+  const nextPhase = complete ? 'generation-complete' : state.testedCount ? 'paused' : 'ready';
+  state = {
+    ...state,
+    evaluations: placeholderEvaluations(state.population),
+    phase: 'preparing',
+    autoRun: false,
+    progress: complete ? 1 : 0,
+    replayProgress: 0,
+    lastTimestamp: null,
+  };
+  void prepareGeneration(state, nextPhase);
+}
+
 function testedEvaluations() {
-  return state.evaluations.filter(item => item.index < state.testedCount);
+  return state.phase === "preparing" ? [] : state.evaluations.filter(item => item.index < state.testedCount);
 }
 
 function generationStats() {
@@ -260,7 +285,7 @@ function renderStage() {
   document.querySelector('#stick-count').textContent = String(evaluation.result.stickCount);
   document.querySelector('#load-progress-fill').style.width = `${Math.round(frame.progress * 100)}%`;
 
-  const isTested = state.selectedIndex < state.testedCount;
+  const isTested = state.phase !== 'preparing' && state.selectedIndex < state.testedCount;
   let description = `Bridge ${state.selectedIndex + 1} has ${evaluation.result.stickCount} toothpicks.`;
   if (isTested && evaluation.result.valid===false) description += ' It is unstable before any stick breaks.';
   else if (isTested) description += ` It held ${evaluation.result.maxStableLoadKg.toFixed(2)} kg-equivalent before ${firstFailureDescription(evaluation.result)} failed.`;
@@ -282,7 +307,7 @@ function renderStage() {
 
 function render() {
   const stats = generationStats();
-  const completedCount = state.testedCount;
+  const completedCount = state.phase === 'preparing' ? 0 : state.testedCount;
   const stateText = phaseText();
   updateSummary({
     generation: state.generation,
@@ -316,12 +341,12 @@ function render() {
     ? `${growthWords[growth.reason]}: next generation has ${growth.size} bridges`
     : state.resizeNote || (state.population.length===MAX_POPULATION_SIZE?`Population capped at ${MAX_POPULATION_SIZE}`:'');
   updateMutationReadout();
-  renderSpecies(speciesList, state.evaluations, topology, state.testedCount);
+  renderSpecies(speciesList, state.evaluations, topology, completedCount);
   renderPopulation(populationGrid, leaderboard, state.evaluations, topology, {
     page,
     selectedIndex: state.selectedIndex,
     activeIndex: state.phase === 'running' ? state.activeIndex : -1,
-    testedCount: state.testedCount,
+    testedCount: completedCount,
     eliteCount: ELITE_COUNT,
   });
   renderStage();
@@ -411,16 +436,15 @@ function pauseAnimation() {
   render();
 }
 
-function recordGeneration() {
-  if (state.history.at(-1)?.generation === state.generation) return;
+function recordGeneration(replace = false) {
+  const latest = state.history.at(-1);
+  if (latest?.generation === state.generation && !replace) return;
   const bestKg=bestRawLoad(state.evaluations);
   const loads=state.evaluations.map(item=>item.result.maxStableLoadKg).filter(Number.isFinite);
   const averageKg=loads.length?loads.reduce((sum,load)=>sum+load,0)/loads.length:0;
-  state.history.push({
-    generation: state.generation,
-    bestKg,
-    averageKg,
-  });
+  const point = {generation: state.generation, bestKg, averageKg, autoBrace: topology.autoBrace};
+  if (latest?.generation === state.generation) state.history[state.history.length - 1] = point;
+  else state.history.push(point);
   if(state.history.length>1000) state.history.shift();
 }
 
@@ -635,7 +659,8 @@ async function restoreSavedRun() {
   try {
     const restored = loadRun(window.localStorage);
     cancelPendingWork();
-    topology=createTopology({toothpickMm:restored.toothpickMm});
+    topology=createTopology({toothpickMm:restored.toothpickMm,autoBrace:restored.settings.autoBrace});
+    braceControl.checked = topology.autoBrace;
     stockInput.value=String(topology.toothpickMm);
     surpriseMode = false;
     speedControl.value = String(restored.settings.speed);
@@ -665,6 +690,7 @@ async function restoreSavedRun() {
     targetState.evaluations = await evaluatePopulationOffThread(restored.population);
     if (state !== targetState) return;
     targetState.phase = restoredPhase;
+    if (restoredPhase === 'generation-complete') recordGeneration(true);
     render();
     document.querySelector('#test-status').textContent = 'Saved run restored';
     if (targetState.autoRun && surpriseMode) {
@@ -764,12 +790,14 @@ function bindControls() {
     document.querySelector('#selection-pressure-value').textContent = selectionPressureControl.value;
   });
   surpriseControl.addEventListener('click', toggleSurpriseMode);
+  braceControl.addEventListener('change', refreshBracing);
   glueControl.addEventListener('input', updateGlueReadout);
   glueControl.addEventListener('change', () => startNewRun(seedInput.value));
 }
 
 export function bootApp() {
   bindControls();
+  braceControl.checked = topology.autoBrace;
   state = makeGeneration(seedInput.value, 1, createInitialPopulation(POPULATION_SIZE, seedInput.value, topology));
   state.history = [];
   updateRestoreAvailability();

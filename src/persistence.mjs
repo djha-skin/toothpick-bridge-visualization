@@ -29,6 +29,7 @@ export function createRunSnapshot(run, settings = {}, topology) {
       generation: point.generation,
       bestKg: point.bestKg,
       averageKg: point.averageKg,
+      autoBrace: point.autoBrace,
     })),
     speciesFirstSeen: [...(run.speciesFirstSeen ?? [])],
     settings: {
@@ -38,6 +39,7 @@ export function createRunSnapshot(run, settings = {}, topology) {
       selectionPressure: Number(settings.selectionPressure ?? 3),
       glueStrengthPercent: Number(settings.glueStrengthPercent ?? 44),
       adaptivePercent: Number(settings.adaptivePercent ?? DEFAULT_ADAPTIVE_PERCENT),
+      autoBrace: topology.autoBrace,
     },
   };
 }
@@ -101,7 +103,10 @@ export function validateRunSnapshot(snapshot, topology) {
     if(point.generation<=preceding||point.generation>snapshot.generation)
       throw new Error('Saved run contains misordered generation history.');
     preceding=point.generation;
-    return {generation:point.generation,bestKg:point.bestKg,averageKg:point.averageKg};
+    if (point.autoBrace !== undefined && typeof point.autoBrace !== 'boolean')
+      throw new Error('Saved run contains an invalid bracing history entry.');
+    return {generation:point.generation,bestKg:point.bestKg,averageKg:point.averageKg,
+      ...(point.autoBrace === undefined ? {} : {autoBrace:point.autoBrace})};
   });
   // Optional in existing buildable saves. Their shape groups get one initial grace period.
   const debuts = snapshot.speciesFirstSeen === undefined ? [] : snapshot.speciesFirstSeen;
@@ -121,7 +126,8 @@ export function validateRunSnapshot(snapshot, topology) {
   const mutationStrengthPercent = settings?.mutationStrengthPercent ?? 18;
   const selectionPressure = settings?.selectionPressure ?? 3;
   const adaptivePercent = settings?.adaptivePercent ?? DEFAULT_ADAPTIVE_PERCENT;
-  if (!settings || !integerInRange(settings.speed, 1, 8)
+  const autoBrace = settings?.autoBrace === undefined ? DEFAULT_BRIDGE_CONFIG.autoBrace : settings.autoBrace;
+  if (!settings || typeof autoBrace !== 'boolean' || !integerInRange(settings.speed, 1, 8)
     || !integerInRange(settings.mutationPercent, 1, 30)
     || !integerInRange(mutationStrengthPercent, 5, 30)
     || !integerInRange(selectionPressure, 1, 8)
@@ -147,6 +153,7 @@ export function validateRunSnapshot(snapshot, topology) {
       mutationStrengthPercent,
       selectionPressure,
       adaptivePercent,
+      autoBrace,
       glueStrengthPercent: settings.glueStrengthPercent,
     },
     phase: activeIndex < 0 ? 'generation-complete'

@@ -11,7 +11,7 @@ export const CANDIDATE_PAGE_SIZE=48;
 
 function miniatureSvg(genome, topology) {
   const cached=thumbnailCache.get(genome);
-  if(cached && cached.budget===topology.maxSticks) return cached.svg;
+  if(cached && cached.topology===topology) return cached.svg;
   const geometry = deriveBridge(genome, topology);
   const maxY = Math.max(0.1, ...geometry.nodes.map(node => node.y));
   const point = node => ({
@@ -25,7 +25,7 @@ function miniatureSvg(genome, topology) {
     return `<line x1="${a.x.toFixed(2)}" y1="${a.y.toFixed(2)}" x2="${b.x.toFixed(2)}" y2="${b.y.toFixed(2)}" stroke="${color}" stroke-width="1.4" stroke-linecap="round"/>`;
   }).join('');
   const svg=`<svg viewBox="0 0 100 40" aria-hidden="true" focusable="false"><path d="M2 34H98" stroke="#536655" stroke-width="1"/>${lines}</svg>`;
-  thumbnailCache.set(genome,{budget:topology.maxSticks,svg});
+  thumbnailCache.set(genome,{topology,svg});
   return svg;
 }
 

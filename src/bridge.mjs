@@ -1,6 +1,6 @@
 import { createRandom, randomInt } from './random.mjs';
 
-export const DEFAULT_BRIDGE_CONFIG = Object.freeze({span:8,maxSticks:200,toothpickMm:65});
+export const DEFAULT_BRIDGE_CONFIG = Object.freeze({span:8,maxSticks:200,toothpickMm:65,autoBrace:false});
 export const MAX_MEMBER_COUNT = 200;
 export const MAX_MEMBER_LENGTH = 1;
 export const COORDINATE_SCALE = 8000;
@@ -81,11 +81,12 @@ function seedGraph(topology,random,baseline=false) {
 }
 
 export function createTopology(config={}) {
-  const {span=8,maxSticks=MAX_MEMBER_COUNT,toothpickMm=DEFAULT_BRIDGE_CONFIG.toothpickMm}=config;
+  const {span=8,maxSticks=MAX_MEMBER_COUNT,toothpickMm=DEFAULT_BRIDGE_CONFIG.toothpickMm,autoBrace=DEFAULT_BRIDGE_CONFIG.autoBrace}=config;
   if(span!==8) throw new RangeError('Bridge span is fixed at 8 toothpick lengths');
   if(!Number.isInteger(maxSticks)||maxSticks<31||maxSticks>MAX_MEMBER_COUNT) throw new RangeError('The toothpick budget must be between 31 and 200');
   if(!Number.isFinite(toothpickMm)||toothpickMm<20||toothpickMm>100) throw new RangeError('Toothpick length must be 20–100 mm');
-  const topology={span,maxSticks,toothpickMm,cuts:allowedCutLengths(toothpickMm),
+  if(typeof autoBrace!=='boolean') throw new TypeError('Automatic bracing must be on or off');
+  const topology={span,maxSticks,toothpickMm,autoBrace,cuts:allowedCutLengths(toothpickMm),
     supports:{left:{node:0,type:'pin'},right:{node:1,type:'roller'}},loadNode:2};
   return {...topology,baselineGenome:seedGraph(topology,()=>.5,true)};
 }
@@ -184,10 +185,10 @@ function* triangularClosures(geometry, topology) {
 // but the encoded genome stays unchanged for breeding and saved runs.
 export function deriveBridge(genome, topology, core = undefined) {
   const cached = derivedCache.get(genome);
-  if (cached?.topology === topology) return cached.geometry;
+  if (cached && cached.topology === topology) return cached.geometry;
   let current = core ?? decodeGenome(genome);
   const originalCount = current.members.length;
-  while (current.valid !== false && current.members.length < topology.maxSticks) {
+  while (topology.autoBrace && current.valid !== false && current.members.length < topology.maxSticks) {
     let accepted;
     for (const [a,b,c] of triangularClosures(current, topology)) {
       // Avoid running the full raw-geometry validator just to draw a bridge

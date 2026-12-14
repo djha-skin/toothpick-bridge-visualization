@@ -34,7 +34,7 @@ export function bestRawLoad(evaluations) {
 export function planPopulation(size,history,adaptivePercent=DEFAULT_ADAPTIVE_PERCENT) {
   const same={size, reason:null};
   const latest=history.at(-1), previous=history.at(-2);
-  if(!latest||!previous||latest.generation-previous.generation!==1||adaptivePercent<=0) return same;
+  if(!latest||!previous||latest.generation-previous.generation!==1||latest.autoBrace!==previous.autoBrace||adaptivePercent<=0) return same;
   const change=latest.averageKg-previous.averageKg;
   const relative=change/Math.max(.03,previous.averageKg);
   if(Math.abs(change)<.03||Math.abs(relative)<.03) return same;
@@ -51,7 +51,7 @@ export function effectiveMutationStrength(strength,size) {
 const speciesCache=new WeakMap();
 export function bridgeSpecies(genome,topology) {
   const cached=speciesCache.get(genome);
-  if(cached && cached.budget===topology.maxSticks) return cached.name;
+  if(cached && cached.topology===topology) return cached.name;
   const {nodes,members}=deriveBridge(genome,topology);
   const bins=[0,0,0,0];
   for(const {x,y} of nodes) bins[Math.min(3,Math.floor(x/2))]=Math.max(bins[Math.min(3,Math.floor(x/2))],y);
@@ -64,7 +64,7 @@ export function bridgeSpecies(genome,topology) {
   // Sparse and heavily braced designs can be different strategies even with
   // a similar roof profile; separate especially dense webs from their peers.
   if(members.length>=85&&species!=='Low truss') species='Dense '+species.toLowerCase();
-  speciesCache.set(genome,{budget:topology.maxSticks,name:species});
+  speciesCache.set(genome,{topology,name:species});
   return species;
 }
 

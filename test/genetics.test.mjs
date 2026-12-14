@@ -181,6 +181,7 @@ test('adaptive population response follows mean load and respects deadbands and 
   assert.equal(planPopulation(48,pair(1,1.029)).size,48);
   assert.equal(planPopulation(48,pair(2,2.04)).size,48);
   assert.equal(planPopulation(48,pair(1,2),0).size,48);
+  assert.equal(planPopulation(48,[{...pair(1,2)[0], autoBrace:false},{...pair(1,2)[1], autoBrace:true}]).size,48);
   assert.equal(planPopulation(48,pair(1,2),100).size,52);
   assert.equal(planPopulation(24,pair(1,.5)).size,24);
   assert.equal(planPopulation(190,pair(1,2)).size,192);

@@ -47,6 +47,7 @@ test('saved runs round-trip genomes, paused progress, history, and settings loca
     mutationStrengthPercent: 24,
     selectionPressure: 6,
     adaptivePercent: 25,
+    autoBrace: false,
     glueStrengthPercent: 122,
   });
 
@@ -82,6 +83,7 @@ test('saved-run loader rejects damaged, incompatible, and malformed snapshots', 
     mutationStrengthPercent: 18,
     selectionPressure: 3,
     adaptivePercent: 25,
+    autoBrace: false,
     glueStrengthPercent: 44,
   });
 
@@ -143,4 +145,20 @@ test('species debuts survive a restore and buildable saves without them still lo
   assert.deepEqual(validateRunSnapshot(existing).speciesFirstSeen, new Map());
   existing.speciesFirstSeen = [['Low truss', 4]];
   assert.throws(() => validateRunSnapshot(existing), /invalid species debut/i);
+});
+
+test('the bracing setting and scoring mode survive restore, and legacy saves default to off', () => {
+  const t=createTopology({autoBrace:true}), storage=memoryStorage();
+  const run=makeRun(t);
+  run.history[0].autoBrace=false;
+  run.history[1].autoBrace=true;
+  saveRun(storage,run,{},t);
+  const current=loadRun(storage);
+  assert.equal(current.settings.autoBrace,true);
+  assert.deepEqual(current.history,run.history);
+  const legacy=JSON.parse(storage.getItem(RUN_STORAGE_KEY));
+  delete legacy.settings.autoBrace;
+  assert.equal(validateRunSnapshot(legacy).settings.autoBrace,false);
+  legacy.settings.autoBrace='true';
+  assert.throws(()=>validateRunSnapshot(legacy),/invalid evolution settings/);
 });
