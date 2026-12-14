@@ -131,3 +131,16 @@ test('fractional measured stock persists; older untuned geometry cannot be resto
   legacy.schemaVersion=10;legacy.modelVersion='freeform-three-four-cells-v7';
   assert.throws(()=>validateRunSnapshot(legacy),/incompatible with measured cut lengths/);
 });
+
+test('species debuts survive a restore and buildable saves without them still load', () => {
+  const topology = createTopology(), storage = memoryStorage();
+  const run = makeRun(topology);
+  run.speciesFirstSeen = new Map([['Low truss', 1], ['Central crown', 3]]);
+  saveRun(storage, run, {}, topology);
+  assert.deepEqual(loadRun(storage).speciesFirstSeen, run.speciesFirstSeen);
+  const existing = JSON.parse(storage.getItem(RUN_STORAGE_KEY));
+  delete existing.speciesFirstSeen;
+  assert.deepEqual(validateRunSnapshot(existing).speciesFirstSeen, new Map());
+  existing.speciesFirstSeen = [['Low truss', 4]];
+  assert.throws(() => validateRunSnapshot(existing), /invalid species debut/i);
+});

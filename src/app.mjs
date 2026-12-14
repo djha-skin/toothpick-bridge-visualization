@@ -8,6 +8,7 @@ import {
   effectiveMutationStrength,
   measurePopulationDiversity,
   rankEvaluations,
+  recordSpeciesDebuts,
 } from './genetics.mjs';
 import { loadTestDurationMs, sampleLoadTest } from './playback.mjs';
 import { drawBridge } from './renderer.mjs';
@@ -81,6 +82,7 @@ function makeGeneration(seed, generation, population) {
     phase: 'preparing',
     autoRun: false,
     history: [],
+    speciesFirstSeen: new Map(),
     resizeNote: '',
     cardPage: 0,
     lastTimestamp: null,
@@ -475,6 +477,7 @@ function advanceGenerationAndRun(autoRun = state.autoRun) {
   const mutationRate = Number(mutationControl.value) / 100;
   const mutationStrength = Number(mutationStrengthControl.value) / 100;
   const {size,reason}=planPopulation(state.population.length,state.history,Number(adaptiveControl.value));
+  recordSpeciesDebuts(state.speciesFirstSeen, state.evaluations, topology, state.generation);
   const population = createNextGeneration(state.evaluations, topology, {
     populationSize: size,
     eliteCount: ELITE_COUNT,
@@ -483,9 +486,11 @@ function advanceGenerationAndRun(autoRun = state.autoRun) {
     mutationStrength,
     seed: state.seed,
     generation: state.generation,
+    speciesFirstSeen: state.speciesFirstSeen,
   });
   const next = makeGeneration(state.seed, state.generation + 1, population);
   next.history = state.history;
+  next.speciesFirstSeen = state.speciesFirstSeen;
   if(reason) next.resizeNote=`Population ${size>state.population.length?'grew':'shrank'} to ${size} after generation ${state.generation}`;
   next.autoRun = autoRun;
   state = next;

@@ -11,6 +11,7 @@ import {
   evaluatePopulation,
   measurePopulationDiversity,
   rankEvaluations,
+  recordSpeciesDebuts,
 } from '../src/genetics.mjs';
 
 
@@ -130,10 +131,14 @@ test('elitism keeps the best score from declining across generations', () => {
 test('the default seed still competes with genuinely upper-braced trusses at generation 50', () => {
   const topology=createTopology(), seed='toothpick-01';
   let population=createInitialPopulation(24,seed,topology), ranked;
+  const speciesFirstSeen = new Map();
   for(let generation=1;generation<=50;generation++){
     const scored=evaluatePopulation(population,topology);
     if(generation===50) ranked=rankEvaluations(scored);
-    else population=createNextGeneration(scored,topology,{seed,generation});
+    else {
+      recordSpeciesDebuts(speciesFirstSeen, scored, topology, generation);
+      population=createNextGeneration(scored,topology,{seed,generation,speciesFirstSeen});
+    }
   }
   assert.ok(ranked.filter(entry=>hasUpperBracing(entry.genome)).length>=6);
   assert.ok(ranked.some(entry=>entry.result.valid&&hasUpperBracing(entry.genome)&&entry.result.maxStableLoadN>0));
@@ -188,4 +193,34 @@ test('larger populations take smaller effective geometric mutation steps',()=>{
   assert.equal(effectiveMutationStrength(.18,24),.18);
   assert.equal(effectiveMutationStrength(.18,96),.09);
   assert.ok(effectiveMutationStrength(.18,192)<.09);
+});
+
+test('weak species lose their protected slots after five generations but still compete globally', () => {
+  const topology = createTopology(), seed = 'toothpick-01';
+  const population = createInitialPopulation(24, seed, topology);
+  const weak = population[0], weakName = bridgeSpecies(weak, topology);
+  const strong = population.find(g => bridgeSpecies(g, topology) !== weakName);
+  assert.ok(strong);
+  const score = (genome, index, load) => ({
+    genome, index, result: {valid: true, maxStableLoadKg: load, maxStableLoadN: load * 9.81},
+  });
+  const strongEntries = Array.from({length: 23}, (_, i) => score(strong, i + 1, 11.16));
+  const members = [score(weak, 0, 1.79), ...strongEntries];
+  const speciesFirstSeen = new Map();
+  recordSpeciesDebuts(speciesFirstSeen, strongEntries, topology, 1764);
+  recordSpeciesDebuts(speciesFirstSeen, members, topology, 1999);
+  assert.equal(speciesFirstSeen.get(weakName), 1999);
+  const options = {seed, mutationRate: 0, tournamentSize: 24, speciesFirstSeen};
+  const weakPresent = next => next.some(g => genomeKey(g) === genomeKey(weak));
+  assert.ok(weakPresent(createNextGeneration(members, topology, {...options, generation: 2003})));
+  assert.ok(!weakPresent(createNextGeneration(members, topology, {...options, generation: 2004})));
+
+  recordSpeciesDebuts(speciesFirstSeen, strongEntries, topology, 2005);
+  recordSpeciesDebuts(speciesFirstSeen, members, topology, 2010);
+  assert.equal(speciesFirstSeen.get(weakName), 1999, 'absence does not reset the grace period');
+  const atThreshold = [score(weak, 0, 5.58), ...strongEntries];
+  assert.ok(weakPresent(createNextGeneration(atThreshold, topology, {...options, generation: 2010})));
+  assert.ok(Array.from({length: 20}, (_, i) => i).some(i => weakPresent(
+    createNextGeneration(members, topology, {...options, seed: `ordinary-${i}`, generation: 2010, tournamentSize: 1})
+  )), 'a weak bridge can still be selected in a global tournament');
 });

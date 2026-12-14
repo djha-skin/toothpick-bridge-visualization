@@ -16,6 +16,8 @@ export const MASS_COST_KG = .002;
 export const MIN_POPULATION_SIZE = 24;
 export const MAX_POPULATION_SIZE = 192;
 export const DEFAULT_ADAPTIVE_PERCENT = 25;
+export const SPECIES_GRACE_GENERATIONS = 5;
+export const SPECIES_MIN_LOAD_RATIO = 0.5;
 
 export function loadFitness(result) {
   const raw = result?.maxStableLoadKg ?? (result?.maxStableLoadN ?? 0) / 9.81;
@@ -75,6 +77,12 @@ export function groupSpecies(evaluations,topology) {
     groups.get(name).members.push(entry);
   }
   return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name));
+}
+
+export function recordSpeciesDebuts(firstSeen, evaluations, topology, generation) {
+  for (const {name} of groupSpecies(evaluations, topology)) {
+    if (!firstSeen.has(name)) firstSeen.set(name, generation);
+  }
 }
 
 export function compareEvaluations(left, right) {
@@ -173,7 +181,12 @@ export function createNextGeneration(evaluations, topology, options = {}) {
   const ranked = rankEvaluations(viable);
   const random = createRandom(`${seed}:generation:${generation}`);
   const next = ranked.slice(0, Math.min(eliteCount, populationSize)).map(item => cloneGenome(item.genome));
-  const niches=groupSpecies(ranked,topology);
+  const minimumNicheLoad = bestRawLoad(ranked) * SPECIES_MIN_LOAD_RATIO;
+  const niches = groupSpecies(ranked, topology).filter(({name, members}) => {
+    const debut = options.speciesFirstSeen?.get(name) ?? (options.speciesFirstSeen ? generation : 1);
+    return generation - debut < SPECIES_GRACE_GENERATIONS || bestRawLoad(members) >= minimumNicheLoad;
+  });
+  const protectedMembers = new Set(niches.flatMap(({members}) => members));
   const kept=new Set(ranked.slice(0,eliteCount).map(e=>e.index));
   // Preserve the best raw-load bridge as a reference even if a lighter
   // candidate gets the top fitness rank.
@@ -189,14 +202,16 @@ export function createNextGeneration(evaluations, topology, options = {}) {
     }
   }
   // Keep an upper-braced exploration lane where exact cuts made many
-  // coordinates immovable. It doesn't change species grouping or fitness.
-  const deep=populationSize>=8?ranked.filter(e=>hasUpperBracing(e.genome)):[];
+  // coordinates immovable, without bypassing the species protection floor.
+  const deep = populationSize >= 8
+    ? ranked.filter(e => protectedMembers.has(e) && hasUpperBracing(e.genome))
+    : [];
   let deepQuota=deep.length?Math.max(0,Math.min(12,Math.floor(populationSize/4))-next.filter(hasUpperBracing).length):0;
   let childNumber=0;
   const effectiveStrength=effectiveMutationStrength(mutationStrength,populationSize);
   while (next.length < populationSize) {
     const protectedDepth=deepQuota>0;
-    const pool=protectedDepth?deep:niches.length>1&&childNumber%2===0?
+    const pool=protectedDepth?deep:niches.length&&childNumber%2===0?
       niches[Math.floor(childNumber/2)%niches.length].members:ranked;
     childNumber++;
     const parentA = tournamentWinner(pool, random, tournamentSize);

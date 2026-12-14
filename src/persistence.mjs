@@ -30,6 +30,7 @@ export function createRunSnapshot(run, settings = {}, topology) {
       bestKg: point.bestKg,
       averageKg: point.averageKg,
     })),
+    speciesFirstSeen: [...(run.speciesFirstSeen ?? [])],
     settings: {
       speed: Number(settings.speed ?? 2),
       mutationPercent: Number(settings.mutationPercent ?? 8),
@@ -102,6 +103,20 @@ export function validateRunSnapshot(snapshot, topology) {
     preceding=point.generation;
     return {generation:point.generation,bestKg:point.bestKg,averageKg:point.averageKg};
   });
+  // Optional in existing buildable saves. Their shape groups get one initial grace period.
+  const debuts = snapshot.speciesFirstSeen === undefined ? [] : snapshot.speciesFirstSeen;
+  if (!Array.isArray(debuts) || debuts.length > 9) {
+    throw new Error('Saved run has invalid species history.');
+  }
+  const speciesFirstSeen = new Map();
+  for (const entry of debuts) {
+    if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string'
+      || !entry[0].trim() || entry[0].length > 48 || speciesFirstSeen.has(entry[0])
+      || !integerInRange(entry[1], 1, snapshot.generation)) {
+      throw new Error('Saved run contains an invalid species debut.');
+    }
+    speciesFirstSeen.set(...entry);
+  }
   const settings = snapshot.settings;
   const mutationStrengthPercent = settings?.mutationStrengthPercent ?? 18;
   const selectionPressure = settings?.selectionPressure ?? 3;
@@ -125,6 +140,7 @@ export function validateRunSnapshot(snapshot, topology) {
     selectedIndex: snapshot.selectedIndex,
     progress: activeIndex < 0 ? 1 : snapshot.progress,
     history,
+    speciesFirstSeen,
     settings: {
       speed: settings.speed,
       mutationPercent: settings.mutationPercent,
