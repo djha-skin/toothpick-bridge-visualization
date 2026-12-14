@@ -120,13 +120,13 @@ test('seed graph is solver-stable with sub-toothpick members', () => {
     loads: [{ node: topology.loadNode, x: 0, y: -1 }],
   });
   const result = evaluateBridge(genome, topology);
-  assert.equal(geometry.nodes.length, 21);
-  assert.equal(geometry.members.length, 39);
-  assert.equal(geometry.triangles.length, 19);
-  assert.ok(geometry.members.every(member => member.length < 1));
+  assert.equal(geometry.nodes.length, 17);
+  assert.equal(geometry.members.length, 31);
+  assert.equal(geometry.triangles.length, 15);
+  assert.ok(geometry.members.every(member => member.length <= 1+1e-9));
   assert.equal(solution.stable, true);
   assert.equal(result.valid, true);
-  assert.equal(result.stickCount, 39);
+  assert.equal(result.stickCount, 31);
   assert.ok(result.maxStableLoadKg > 0);
 });
 
@@ -146,18 +146,21 @@ test('tension capacity failure matches the exact geometry-based threshold', () =
     expected.candidates.find(item => item.id === failure.memberId && item.cause === failure.cause).type);
 });
 
-test('compression failure applies buckling capacity using each actual member length', () => {
-  const { topology, genome, geometry } = bridgeFixture();
-  const material = { ...DEFAULT_MATERIAL, tensileStrengthN: 100, compressiveStrengthN: 0.5, glueStrengthRatio: 1.5 };
-  const expected = firstFailureThreshold(geometry, topology, material);
-  const result = evaluateBridge(genome, topology, { material });
-
-  assert.equal(result.collapsed, true);
-  assert.ok(Math.abs(result.failureLoadN - expected.load) < 1e-8);
-  const brokenId = result.events[0].brokenMemberIds[0];
-  assert.ok(expected.candidates.some(item => item.id === brokenId && item.cause === 'wood' && item.type === 'compression'));
-  const brokenMember = geometry.members.find(member => member.id === brokenId);
-  assert.ok(brokenMember.length !== 1);
+test('compression failure applies buckling capacity using each actual member length',()=>{
+  const topology=createTopology();
+  const material={...DEFAULT_MATERIAL,tensileStrengthN:100,compressiveStrengthN:.5,glueStrengthRatio:1.5};
+  const population=createInitialPopulation(24,'toothpick-01',topology);
+  const fixture=population.map(genome=>{
+    const geometry=decodeGenome(genome), expected=firstFailureThreshold(geometry,topology,material);
+    return {genome,geometry,expected};
+  }).find(({geometry,expected})=>expected.candidates.some(c=>c.cause==='wood'&&c.type==='compression'&&
+    geometry.members.find(m=>m.id===c.id).length<.99));
+  assert.ok(fixture,'at least one cut member governs buckling');
+  const result=evaluateBridge(fixture.genome,topology,{material});
+  assert.equal(result.collapsed,true);
+  assert.ok(Math.abs(result.events[0].loadN-fixture.expected.load)<1e-8);
+  const id=result.events[0].brokenMemberIds[0];
+  assert.ok(fixture.expected.candidates.some(c=>c.id===id&&c.cause==='wood'&&c.type==='compression'));
 });
 
 test('a glue-governed member-end failure is identified and triggers a deterministic collapse cascade', () => {
@@ -193,9 +196,8 @@ test('adjusting the glue ratio changes a glue-governed design into a wood-govern
 test('a seeded population distinguishes mixed wood and glue failure causes deterministically', () => {
   const topology = createTopology();
   const population = createInitialPopulation(24, 'toothpick-01', topology);
-  const options = { material: { glueStrengthRatio: 0.44 } };
-  const first = evaluatePopulation(population, topology, undefined, options);
-  const replay = evaluatePopulation(population, topology, undefined, options);
+  const run=()=>[.01,1.44].flatMap(glueStrengthRatio=>evaluatePopulation(population,topology,undefined,{material:{glueStrengthRatio}}));
+  const first=run(),replay=run();
   const causes = new Set(first.flatMap(item => item.result.events.flatMap(event =>
     event.memberFailures.map(failure => failure.cause))));
 

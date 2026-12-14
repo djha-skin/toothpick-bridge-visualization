@@ -233,3 +233,8 @@ input[type="range"] { width: 100%; margin: 0; accent-color: var(--wood); cursor:
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+
+.cut-panel { margin: .65rem 0; padding: .55rem .8rem; }
+.cut-panel p { font-size: .82rem; }
+#cut-lengths { columns: 2 9rem; padding-left: 1.2rem; }
+#toothpick-mm { width: 100%; box-sizing: border-box; color: inherit; background: #1b2624; border: 1px solid #48554a; border-radius: 4px; padding: .4rem; }

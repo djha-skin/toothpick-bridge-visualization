@@ -17,13 +17,13 @@ test('module worker evaluates a generation and returns the matching request id',
   Object.defineProperty(globalThis, 'self', { configurable: true, value: fakeSelf });
   await import(`../src/evaluation-worker.mjs?worker-test=${Date.now()}`);
 
-  const topology = createTopology();
+  const topology = createTopology({toothpickMm:63.5});
   const population = createInitialPopulation(3, 'worker-seed', topology);
   const material = { glueStrengthRatio: 1.2 };
   handler({ data: {
     id: 17,
     population: population.map(genome => Array.from(genome)),
-    topology: { span: topology.span, bays: topology.bays, maxSticks: topology.maxSticks },
+    topology: { span: topology.span, toothpickMm: topology.toothpickMm, maxSticks: topology.maxSticks },
     material,
   } });
 

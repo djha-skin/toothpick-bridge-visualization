@@ -1,9 +1,9 @@
-import { DEFAULT_BRIDGE_CONFIG, MAX_GENOME_LENGTH, validateBridge } from './bridge.mjs';
+import { createTopology, DEFAULT_BRIDGE_CONFIG, MAX_GENOME_LENGTH, validateBridge } from './bridge.mjs';
 import { DEFAULT_ADAPTIVE_PERCENT, MAX_POPULATION_SIZE } from './genetics.mjs';
 
 export const RUN_STORAGE_KEY = 'toothpick-bridge-lab:run:v1';
-export const RUN_SCHEMA_VERSION = 10;
-export const RUN_MODEL_VERSION = 'freeform-three-four-cells-v7';
+export const RUN_SCHEMA_VERSION = 11;
+export const RUN_MODEL_VERSION = 'freeform-buildable-mm-triangles-v8';
 
 function integerInRange(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;
@@ -16,6 +16,7 @@ export function createRunSnapshot(run, settings = {}, topology) {
     topology: {
       span: topology.span,
       maxSticks: topology.maxSticks,
+      toothpickMm: topology.toothpickMm,
     },
     seed: String(run.seed),
     generation: run.generation,
@@ -44,14 +45,14 @@ export function validateRunSnapshot(snapshot, topology) {
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
     throw new TypeError('Saved run is not a valid object.');
   }
-  const previousVersion=(snapshot.schemaVersion===8&&snapshot.modelVersion==='freeform-spaced-tips-v5')||
-    (snapshot.schemaVersion===9&&snapshot.modelVersion==='freeform-spaced-tips-fitness-v6');
-  if (!previousVersion&&(snapshot.schemaVersion !== RUN_SCHEMA_VERSION || snapshot.modelVersion !== RUN_MODEL_VERSION)) {
-    throw new Error('This saved run was created by an incompatible Bridge Lab version.');
+  if(snapshot.schemaVersion!==RUN_SCHEMA_VERSION||snapshot.modelVersion!==RUN_MODEL_VERSION) {
+    throw new Error('This saved run is incompatible with measured cut lengths. Start a new run to make buildable bridges.');
   }
+  topology??=createTopology({toothpickMm:snapshot.topology?.toothpickMm});
   const expectedTopology = {
     span: topology.span ?? DEFAULT_BRIDGE_CONFIG.span,
     maxSticks: topology.maxSticks ?? DEFAULT_BRIDGE_CONFIG.maxSticks,
+    toothpickMm: topology.toothpickMm,
   };
   if (!snapshot.topology || Object.keys(expectedTopology).some(key => snapshot.topology[key] !== expectedTopology[key])) {
     throw new Error('Saved run settings do not match this bridge model.');
@@ -116,6 +117,7 @@ export function validateRunSnapshot(snapshot, topology) {
   const activeIndex = snapshot.testedCount < population.length ? snapshot.testedCount : -1;
   return {
     seed: snapshot.seed,
+    toothpickMm: topology.toothpickMm,
     generation: snapshot.generation,
     population,
     testedCount: snapshot.testedCount,

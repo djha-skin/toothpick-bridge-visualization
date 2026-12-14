@@ -118,22 +118,16 @@ test('restoring a completed generation returns it ready to inspect/evolve', () =
   assert.equal(restored.selectedIndex, 2);
 });
 
-test('geometry-compatible previous saves retain history and new saves preserve the adaptive setting',()=>{
-  const topology=createTopology(), storage=memoryStorage();
-  const run=makeRun(topology);
-  run.generation=55;
-  run.population=Array(48).fill(topology.baselineGenome);
-  run.history=[{generation:1,bestKg:1.2,averageKg:1},
-    {generation:54,bestKg:1.1,averageKg:1}];
-  saveRun(storage,run,{adaptivePercent:40},topology);
-  const current=loadRun(storage,topology);
+test('fractional measured stock persists; older untuned geometry cannot be restored',()=>{
+  const t=createTopology({toothpickMm:63.5}), storage=memoryStorage();
+  const run=makeRun(t);run.population=Array(48).fill(t.baselineGenome);
+  saveRun(storage,run,{adaptivePercent:40},t);
+  const current=loadRun(storage);
+  assert.equal(current.toothpickMm,63.5);
   assert.equal(current.population.length,48);
   assert.equal(current.settings.adaptivePercent,40);
-  assert.equal(current.history[1].bestKg,1.1);
+  assert.throws(()=>loadRun(storage,createTopology()),/do not match/);
   const legacy=JSON.parse(storage.getItem(RUN_STORAGE_KEY));
-  legacy.schemaVersion=8;legacy.modelVersion='freeform-spaced-tips-v5';
-  delete legacy.settings.adaptivePercent;
-  const restored=validateRunSnapshot(legacy,topology);
-  assert.equal(restored.settings.adaptivePercent,25);
-  assert.deepEqual(restored.history.map(p=>p.averageKg),[1,1]);
+  legacy.schemaVersion=10;legacy.modelVersion='freeform-three-four-cells-v7';
+  assert.throws(()=>validateRunSnapshot(legacy),/incompatible with measured cut lengths/);
 });

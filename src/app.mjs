@@ -1,4 +1,4 @@
-import { createInitialPopulation, createTopology, deriveBridge } from './bridge.mjs';
+import { createInitialPopulation, createTopology, deriveBridge, makeCutList } from './bridge.mjs';
 import {
   bestRawLoad,
   createNextGeneration,
@@ -17,7 +17,8 @@ import { deleteSavedRun, hasSavedRun, loadRun, saveRun } from './persistence.mjs
 
 const POPULATION_SIZE = 24;
 const ELITE_COUNT = 2;
-const topology = createTopology();
+let topology = createTopology();
+const stockInput = document.querySelector('#toothpick-mm');
 const bridgeCanvas = document.querySelector('#bridge-canvas');
 const historyCanvas = document.querySelector('#history-canvas');
 const historyDescription = document.querySelector('#history-description');
@@ -130,7 +131,7 @@ function evaluatePopulationOffThread(population) {
     worker.postMessage({
       id,
       population: population.map(genome => Array.from(genome)),
-      topology: { span: topology.span, maxSticks: topology.maxSticks },
+      topology: { span: topology.span, maxSticks: topology.maxSticks, toothpickMm: topology.toothpickMm },
       material,
     });
   }).catch(() => new Promise(resolve => setTimeout(() => resolve(
@@ -160,7 +161,16 @@ async function prepareGeneration(targetState, phaseAfter = 'ready') {
 }
 
 function startNewRun(seed) {
+  let nextTopology;
+  try {
+    nextTopology=createTopology({toothpickMm:stockInput.valueAsNumber});
+  } catch(error) {
+    document.querySelector('#test-status').textContent=error.message;
+    stockInput.focus();
+    return;
+  }
   cancelPendingWork();
+  topology=nextTopology;
   surpriseMode = false;
   const nextSeed = seed.trim() || 'toothpick-01';
   seedInput.value = nextSeed;
@@ -217,6 +227,24 @@ function phaseText() {
   if (state.phase === 'generation-complete') return `Generation ${state.generation} complete`;
   if (state.phase === 'paused') return 'Evolution paused';
   return 'Ready to experiment';
+}
+
+const mmFormat=new Intl.NumberFormat(undefined,{maximumFractionDigits:3});
+function renderCutList(evaluation) {
+  const list=document.querySelector('#cut-lengths');
+  const note=document.querySelector('#cut-note');
+  try {
+    const cuts=makeCutList(evaluation.genome,topology);
+    list.replaceChildren(...cuts.map(({mm,count,full})=>{
+      const item=document.createElement('li');
+      item.textContent=`${count} × ${mmFormat.format(mm)} mm${full?' (leave whole)':''}`;
+      return item;
+    }));
+    note.textContent=`Bridge ${evaluation.index+1} · One side only · ${mmFormat.format(topology.span*topology.toothpickMm)} mm between supports. Lengths are measured from joint center to joint center.`;
+  } catch {
+    list.replaceChildren();
+    note.textContent='No cut list for this bridge.';
+  }
 }
 
 function renderStage() {
@@ -295,6 +323,7 @@ function render() {
     eliteCount: ELITE_COUNT,
   });
   renderStage();
+  if(selectedEvaluation()) renderCutList(selectedEvaluation());
 
   const runButton = document.querySelector('#run-toggle');
   const running = state.phase === 'running';
@@ -599,8 +628,10 @@ function saveCurrentRun() {
 
 async function restoreSavedRun() {
   try {
-    const restored = loadRun(window.localStorage, topology);
+    const restored = loadRun(window.localStorage);
     cancelPendingWork();
+    topology=createTopology({toothpickMm:restored.toothpickMm});
+    stockInput.value=String(topology.toothpickMm);
     surpriseMode = false;
     speedControl.value = String(restored.settings.speed);
     mutationControl.value = String(restored.settings.mutationPercent);

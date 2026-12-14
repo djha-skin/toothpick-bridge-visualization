@@ -182,20 +182,21 @@ export function createNextGeneration(evaluations, topology, options = {}) {
     next.push(cloneGenome(strongest.genome));kept.add(strongest.index);
   }
   if(populationSize>=8){
-    const deeper=ranked.find(e=>e.result?.valid!==false&&hasUpperBracing(e.genome));
-    if(deeper&&!next.some(hasUpperBracing)&&next.length<populationSize&&!kept.has(deeper.index)){
-      next.push(cloneGenome(deeper.genome));kept.add(deeper.index);
-    }
     for(const {members:[champion]} of niches){
       if(!kept.has(champion.index)&&next.length<populationSize){
         next.push(cloneGenome(champion.genome));kept.add(champion.index);
       }
     }
   }
+  // Keep an upper-braced exploration lane where exact cuts made many
+  // coordinates immovable. It doesn't change species grouping or fitness.
+  const deep=populationSize>=8?ranked.filter(e=>hasUpperBracing(e.genome)):[];
+  let deepQuota=deep.length?Math.max(0,Math.min(12,Math.floor(populationSize/4))-next.filter(hasUpperBracing).length):0;
   let childNumber=0;
   const effectiveStrength=effectiveMutationStrength(mutationStrength,populationSize);
   while (next.length < populationSize) {
-    const pool=niches.length>1&&childNumber%2===0?
+    const protectedDepth=deepQuota>0;
+    const pool=protectedDepth?deep:niches.length>1&&childNumber%2===0?
       niches[Math.floor(childNumber/2)%niches.length].members:ranked;
     childNumber++;
     const parentA = tournamentWinner(pool, random, tournamentSize);
@@ -203,6 +204,10 @@ export function createNextGeneration(evaluations, topology, options = {}) {
     let child = crossoverGraphs(parentA.genome, parentB.genome, topology, random);
     for (let i = 0; i < 12; i++) if (random() < mutationRate)
       child = mutateGraph(child, topology, random, effectiveStrength * 2);
+    if(protectedDepth){
+      if(!hasUpperBracing(child)) child=cloneGenome(parentA.genome);
+      deepQuota--;
+    }
     next.push(child);
   }
   return next;

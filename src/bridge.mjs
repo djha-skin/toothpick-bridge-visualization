@@ -1,9 +1,12 @@
 import { createRandom, randomInt } from './random.mjs';
 
-export const DEFAULT_BRIDGE_CONFIG = Object.freeze({span:8,maxSticks:200});
+export const DEFAULT_BRIDGE_CONFIG = Object.freeze({span:8,maxSticks:200,toothpickMm:65});
 export const MAX_MEMBER_COUNT = 200;
 export const MAX_MEMBER_LENGTH = 1;
-const Q = 1000;
+export const COORDINATE_SCALE = 8000;
+const Q = COORDINATE_SCALE;
+// Rounding two joint coordinates at this scale introduces at most 0.018 mm at the largest allowed stock size.
+export const CUT_TOLERANCE_MM = .019;
 export const MIN_MEMBER_LENGTH = .4;
 const GEOMETRY_EPSILON = 1e-9;
 const MIN_JOINT_SPACING = .06;
@@ -15,39 +18,76 @@ const fixed = [[0,0],[8,0],[4,0]];
 const edgeKey = (a,b) => Math.min(a,b)*MAX_NODES + Math.max(a,b);
 const cross = (a,b,c) => (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
 
-function encode(points, edges) {
+export function encodeGenome(points, edges) {
   return Uint16Array.from([points.length,...points.flatMap(p=>p.map(x=>Math.round(x*Q))),
     ...edges.map(([a,b])=>[Math.min(a,b),Math.max(a,b)]).sort((a,b)=>edgeKey(...a)-edgeKey(...b)).flat()]);
 }
 
-function seedGraph(random, fixedIntervals = null) {
-  const points = fixed.map(p=>p.slice());
-  // Five to seven intervals per half leave horizontal slack in the starter mesh.
-  // Mutation can replace these intervals, including reaching the eight-interval minimum.
-  const deck = [0];
-  for (const [offset,end] of [[0,2],[4,1]]) {
-    const intervals = fixedIntervals ?? (5 + Math.floor(random() * 3));
-    for (let j=1;j<intervals;j++) deck.push(points.push([offset + 4*j/intervals + (random()-.5)*(intervals===4?0:.12),0])-1);
-    deck.push(end);
-  }
-  const peaks = deck.slice(1).map((b,i)=>{
-    const a=deck[i];
-    return points.push([(points[a][0]+points[b][0])/2+(random()-.5)*.10,.36+random()*.30])-1;
-  });
-  const edges=[];
-  peaks.forEach((p,i)=>{
+export function allowedCutLengths(toothpickMm) {
+  const min=Math.ceil(MIN_MEMBER_LENGTH*toothpickMm-GEOMETRY_EPSILON);
+  const max=Math.floor(toothpickMm+GEOMETRY_EPSILON);
+  const cuts=Array.from({length:max-min+1},(_,i)=>min+i);
+  if(!cuts.includes(toothpickMm)) cuts.push(toothpickMm);
+  return cuts;
+}
+
+export function cutLengthFor(memberLength,toothpickMm) {
+  const actual=memberLength*toothpickMm;
+  const whole=Math.round(actual);
+  const fullError=Math.abs(actual-toothpickMm), wholeError=Math.abs(actual-whole);
+  const legalWhole=whole>=Math.ceil(MIN_MEMBER_LENGTH*toothpickMm-GEOMETRY_EPSILON)&&whole<=Math.floor(toothpickMm+GEOMETRY_EPSILON);
+  if(fullError<=CUT_TOLERANCE_MM&&(!legalWhole||fullError<=wholeError)) return toothpickMm;
+  if(legalWhole&&wholeError<=CUT_TOLERANCE_MM) return whole;
+  return null;
+}
+
+export function circleJoint(a,b,first,second,side=1) {
+  const dx=b[0]-a[0],dy=b[1]-a[1], d=Math.hypot(dx,dy);
+  if(d<=GEOMETRY_EPSILON) return null;
+  const along=(first*first-second*second+d*d)/(2*d);
+  const h2=first*first-along*along;
+  if(h2<=GEOMETRY_EPSILON) return null;
+  const h=Math.sqrt(h2)*side;
+  return [a[0]+(dx*along-dy*h)/d,a[1]+(dy*along+dx*h)/d];
+}
+
+function nearestCut(topology,value) {
+  return topology.cuts.reduce((best,v)=>Math.abs(v-value*topology.toothpickMm)<
+    Math.abs(best-value*topology.toothpickMm)?v:best)/topology.toothpickMm;
+}
+
+function seedGraph(topology,random,baseline=false) {
+  const intervals=Array.from({length:4},(_,i)=>i+4).filter(n=>
+    8*n-1<=topology.maxSticks&&Math.abs(4/n*topology.toothpickMm-cutLengthFor(4/n,topology.toothpickMm))<1e-8);
+  const n=baseline?intervals[0]:intervals[randomInt(random,0,intervals.length-1)];
+  const width=4/n;
+  const points=fixed.map(p=>p.slice()),deck=[0],edges=[];
+  for(let i=1;i<2*n;i++) deck.push(i===n?2:points.push([i*width,0])-1);
+  deck.push(1);
+  const left=nearestCut(topology,baseline?.7:.59+random()*.34);
+  const right=nearestCut(topology,baseline?.7:.59+random()*.34);
+  const pivot=circleJoint([0,0],[width,0],left,right);
+  if(!pivot) return null;
+  let last;
+  for(let i=0;i<2*n;i++){
+    // Translate a single constructive triangle; the roof has the same
+    // allowed pitch as the deck, so every cross-cell is triangular too.
+    const p=points.push([i*width+pivot[0],pivot[1]])-1;
     edges.push([deck[i],deck[i+1]],[deck[i],p],[deck[i+1],p]);
-    if(i) edges.push([peaks[i-1],p]);
-  });
-  return encode(points,edges);
+    if(last!==undefined) edges.push([last,p]);
+    last=p;
+  }
+  return encodeGenome(points,edges);
 }
 
 export function createTopology(config={}) {
-  const {span=8,maxSticks=MAX_MEMBER_COUNT}=config;
+  const {span=8,maxSticks=MAX_MEMBER_COUNT,toothpickMm=DEFAULT_BRIDGE_CONFIG.toothpickMm}=config;
   if(span!==8) throw new RangeError('Bridge span is fixed at 8 toothpick lengths');
   if(!Number.isInteger(maxSticks)||maxSticks<31||maxSticks>MAX_MEMBER_COUNT) throw new RangeError('The toothpick budget must be between 31 and 200');
-  return {span,maxSticks,supports:{left:{node:0,type:'pin'},right:{node:1,type:'roller'}},
-    loadNode:2,baselineGenome:seedGraph(()=>.5, Math.floor((maxSticks+1)/8) >= 5 ? 5 : 4)};
+  if(!Number.isFinite(toothpickMm)||toothpickMm<20||toothpickMm>100) throw new RangeError('Toothpick length must be 20–100 mm');
+  const topology={span,maxSticks,toothpickMm,cuts:allowedCutLengths(toothpickMm),
+    supports:{left:{node:0,type:'pin'},right:{node:1,type:'roller'}},loadNode:2};
+  return {...topology,baselineGenome:seedGraph(topology,()=>.5,true)};
 }
 
 export const cloneGenome = genome => Uint16Array.from(genome);
@@ -121,17 +161,6 @@ function crowdedOutlinePairs(geometry) {
   return pairs.sort((p,q)=>p.d-q.d || p.a-q.a || p.b-q.b);
 }
 
-function pointInsideFace(p,face,nodes) {
-  let inside=false;
-  for(const [i,j] of faceEdges(face)){
-    const a=nodes[i], b=nodes[j];
-    if(Math.abs(cross(a,b,p))<=GEOMETRY_EPSILON&&
-      (p.x-a.x)*(p.x-b.x)+(p.y-a.y)*(p.y-b.y)<=GEOMETRY_EPSILON) return true;
-    if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+(b.x-a.x)*(p.y-a.y)/(b.y-a.y)) inside=!inside;
-  }
-  return inside;
-}
-
 const derivedCache=new WeakMap();
 
 // Render and test exactly the genome, with no supplemental sticks.
@@ -142,26 +171,6 @@ export function deriveBridge(genome,topology,core=undefined) {
     derivedCache.set(genome,{nodes,members,faces,triangles,outline,braceCount:0});
   }
   return derivedCache.get(genome);
-}
-
-// These are candidates for mutation, never installed automatically.
-function exteriorLinks(geometry) {
-  const {nodes,members,faces}=geometry, outline=outerOutline(geometry);
-  const occupied=new Set(members.map(m=>edgeKey(m.a,m.b)));
-  const candidates=[];
-  for(let i=0;i<outline.length;i++) for(const b of outline.slice(i+2)){
-    const a=outline[i], A=nodes[a], B=nodes[b];
-    if(a===b||occupied.has(edgeKey(a,b))||(A.y===0&&B.y===0)) continue;
-    const length=Math.hypot(A.x-B.x,A.y-B.y);
-    if(length<MIN_MEMBER_LENGTH-GEOMETRY_EPSILON||length>MAX_MEMBER_LENGTH+GEOMETRY_EPSILON) continue;
-    if(nodes.some((p,j)=>j!==a&&j!==b&&Math.abs(cross(A,B,p))<=GEOMETRY_EPSILON&&
-      (p.x-A.x)*(p.x-B.x)+(p.y-A.y)*(p.y-B.y)<-GEOMETRY_EPSILON)) continue;
-    if(members.some(m=>overlaps(A,B,nodes[m.a],nodes[m.b]))) continue;
-    const middle={x:(A.x+B.x)/2,y:(A.y+B.y)/2};
-    if(faces.some(f=>pointInsideFace(middle,f,nodes))) continue;
-    candidates.push([a,b]);
-  }
-  return candidates;
 }
 
 function faceEdges(face) {
@@ -180,14 +189,14 @@ export function validateBridge(genome,topology) {
   const {nodes,members,faces}=g, issues=[];
   if(nodes.some(p=>p.x>8||p.y>MAX_Y)||fixed.some(([x,y],i)=>nodes[i].x!==x||nodes[i].y!==y)) issues.push('invalid-boundary');
   if(members.length>topology.maxSticks) issues.push('over-budget');
-  if(members.some(m=>m.length>MAX_MEMBER_LENGTH+GEOMETRY_EPSILON || m.length<MIN_MEMBER_LENGTH-GEOMETRY_EPSILON)) issues.push('invalid-member-length');
+  if(members.some(m=>cutLengthFor(m.length,topology.toothpickMm)===null)) issues.push('invalid-member-length');
   const connected=new Set([0]), queue=[0], incident=nodes.map(()=>[]);
   for(const m of members){incident[m.a].push(m.b);incident[m.b].push(m.a);}
   while(queue.length) for(const n of incident[queue.pop()]) if(!connected.has(n)){connected.add(n);queue.push(n);}
   if(connected.size!==nodes.length) issues.push('disconnected-members');
   const keySet=new Set(), byEdge=new Map();
   faces.forEach((face,index)=>{
-    if(![3,4].includes(face.length)||new Set(face).size!==face.length) issues.push('unsupported-cell');
+    if(face.length!==3||new Set(face).size!==face.length) issues.push('unsupported-cell');
     face.forEach((middle,i)=>{
       const prev=nodes[face[(i+face.length-1)%face.length]], cur=nodes[middle], next=nodes[face[(i+1)%face.length]];
       const legs=Math.hypot(cur.x-prev.x,cur.y-prev.y)*Math.hypot(next.x-cur.x,next.y-cur.y);
@@ -246,7 +255,7 @@ export function repairCrowdedTips(genome,topology) {
         const points=g.nodes.filter((_,i)=>i!==remove).map(({x,y})=>[x,y]);
         const connections=g.members.filter(m=>m.a!==remove&&m.b!==remove).map(m=>[m.a,m.b]);
         for(const root of roots) if(!touches[keep].has(root)) connections.push([keep,root]);
-        const merged=encode(points,connections.map(edge=>edge.map(i=>i>remove?i-1:i)));
+        const merged=encodeGenome(points,connections.map(edge=>edge.map(i=>i>remove?i-1:i)));
         const repaired=validateBridge(merged,topology);
         if(repaired.valid || (repaired.issues.length===1 && repaired.issues[0]==='crowded-outline-tips' &&
           crowdedOutlinePairs(repaired).length<conflicts.length)){
@@ -277,7 +286,7 @@ export function hasUpperBracing(genome) {
   return false;
 }
 
-function extendBoundary(points,edges,faces,random,roofOnly) {
+function extendBoundary(points,edges,faces,random,roofOnly,topology,strength) {
   if(points.length>=MAX_NODES) return false;
   const candidates=edges.flatMap(([a,b])=>{
     if(roofOnly&&(points[a][1]===0||points[b][1]===0)) return [];
@@ -288,11 +297,13 @@ function extendBoundary(points,edges,faces,random,roofOnly) {
   const [a,b,inside]=candidates[randomInt(random,0,candidates.length-1)];
   const [x,y]=points[a], [u,v]=points[b], [ix,iy]=points[inside];
   const side=(u-x)*(iy-y)-(v-y)*(ix-x);
-  // Extend outside the existing face, never decorate its interior.
-  const normal=-Math.sign(side)*(.65+random()*.39);
-  const along=.28+random()*.44;
-  const p=[x+(u-x)*along-(v-y)*normal,y+(v-y)*along+(u-x)*normal];
-  if(p[0]<0||p[0]>8||p[1]<=0||p[1]>MAX_Y) return false;
+  // Construct rather than round: the new apex is the intersection of two
+  // circles whose radii are approved cut lengths.
+  const spread=Math.min(.45,.10+strength);
+  const mid=.79;
+  const p=circleJoint(points[a],points[b],nearestCut(topology,mid+(random()-.5)*spread),
+    nearestCut(topology,mid+(random()-.5)*spread),-Math.sign(side));
+  if(!p||p[0]<0||p[0]>8||p[1]<=0||p[1]>MAX_Y) return false;
   const k=points.push(p)-1;
   edges.push([a,k],[b,k]);
   return true;
@@ -305,22 +316,27 @@ function hasNecessaryMemberCount(genome) {
 
 export function mutateGraph(genome,topology,random,strength=.18,roofOnly=false) {
   const g=decodeGenome(genome), pick=items=>items[randomInt(random,0,items.length-1)];
-  let links;
   for(let attempt=0;attempt<12;attempt++){
     const points=g.nodes.map(p=>[p.x,p.y]), edges=g.members.map(m=>[m.a,m.b]);
-    const operation=roofOnly?2:randomInt(random,0,10);
+    const operation=roofOnly?2:randomInt(random,0,7);
     const movable=randomInt(random,3,points.length-1);
     if(operation<2) {
-      points[movable][0]+=(random()-.5)*strength*2;
-      if(points[movable][1]!==0) points[movable][1]=Math.max(.01,points[movable][1]+(random()-.5)*strength*2);
-      if(points[movable][0]<0||points[movable][0]>8) continue;
+      if(points[movable][1]===0) continue;
+      const neighbors=edges.filter(e=>e.includes(movable)).map(e=>e.find(j=>j!==movable));
+      if(neighbors.length<2) continue;
+      const a=points[neighbors[0]],b=points[neighbors[1]],old=points[movable];
+      const side=Math.sign((b[0]-a[0])*(old[1]-a[1])-(b[1]-a[1])*(old[0]-a[0]));
+      const desired=p=>nearestCut(topology,Math.hypot(p[0]-old[0],p[1]-old[1])+(random()-.5)*strength);
+      const point=circleJoint(a,b,desired(a),desired(b),side);
+      if(!point||point[0]<0||point[0]>8||point[1]<=0||point[1]>MAX_Y) continue;
+      points[movable]=point;
     } else if(operation===2) {
-      if(!extendBoundary(points,edges,g.faces,random,true)) continue;
+      if(!extendBoundary(points,edges,g.faces,random,true,topology,strength)) continue;
     } else if(operation===3) {
       const removable=points.slice(3).map((_,i)=>i+3).filter(i=>[2,3].includes(edges.filter(e=>e.includes(i)).length));
       if(!removable.length) continue;
       const i=pick(removable);points.splice(i,1);
-      const next=encode(points,edges.filter(e=>!e.includes(i)).map(e=>e.map(j=>j>i?j-1:j)));
+      const next=encodeGenome(points,edges.filter(e=>!e.includes(i)).map(e=>e.map(j=>j>i?j-1:j)));
       const repaired=repairCrowdedTips(next,topology);
       if(repaired&&hasNecessaryMemberCount(repaired)) return repaired;
       continue;
@@ -354,31 +370,14 @@ export function mutateGraph(genome,topology,random,strength=.18,roofOnly=false) 
       const [k,a,b]=pick(candidates);
       const remaining=edges.filter(e=>!e.includes(k)).concat([[a,b]]);
       points.splice(k,1);
-      const next=encode(points,remaining.map(e=>e.map(i=>i>k?i-1:i)));
+      const next=encodeGenome(points,remaining.map(e=>e.map(i=>i>k?i-1:i)));
       const repaired=repairCrowdedTips(next,topology);
       if(repaired&&hasNecessaryMemberCount(repaired)) return repaired;
       continue;
-    } else if(operation>=8){
-      links??=exteriorLinks(g);
-      if(operation!==9){
-        if(!links.length) continue;
-        edges.push(pick(links));
-      }
-      if(operation!==8){
-        // Removing a seam between two triangular cells permits a quad.
-        // If growing another link, choose a nearby seam so the additional
-        // load path may stabilize that panel; the solver has the last word.
-        const tie=operation===10?edges.at(-1):null;
-        const candidates=edges.map(([a,b],i)=>[a,b,i])
-          .filter(([a,b])=>touchingFaces(g.triangles,a,b).length===2&&(!tie||tie.includes(a)||tie.includes(b)));
-        if(!candidates.length) continue;
-        const [,,i]=pick(candidates);
-        edges.splice(i,1);
-      }
     } else {
-      if(!extendBoundary(points,edges,g.faces,random,false)) continue;
+      if(!extendBoundary(points,edges,g.faces,random,false,topology,strength)) continue;
     }
-    const next=encode(points,edges);
+    const next=encodeGenome(points,edges);
     const repaired=repairCrowdedTips(next,topology);
     if(repaired && hasNecessaryMemberCount(repaired) && genomeKey(repaired)!==genomeKey(genome)) return repaired;
   }
@@ -388,9 +387,19 @@ export function mutateGraph(genome,topology,random,strength=.18,roofOnly=false) 
 export function crossoverGraphs(first,second,topology,random) {
   const a=decodeGenome(first),b=decodeGenome(second);
   const p=a.nodes.map(({x,y},id)=>id>2&&b.nodes[id]&&(y===0)===(b.nodes[id].y===0)&&random()<.45?
-    [(x+b.nodes[id].x)/2,(y+b.nodes[id].y)/2]:[x,y]);
-  const next=encode(p,a.members.map(m=>[m.a,m.b]));
+    [b.nodes[id].x,b.nodes[id].y]:[x,y]);
+  const next=encodeGenome(p,a.members.map(m=>[m.a,m.b]));
   return repairCrowdedTips(next,topology)??cloneGenome(first);
+}
+
+export function makeCutList(genome,topology) {
+  const cuts=new Map();
+  for(const member of deriveBridge(genome,topology).members){
+    const length=cutLengthFor(member.length,topology.toothpickMm);
+    if(length===null) throw new RangeError('Bridge has a length that cannot be cut from this toothpick stock');
+    cuts.set(length,(cuts.get(length)??0)+1);
+  }
+  return [...cuts].sort((a,b)=>a[0]-b[0]).map(([mm,count])=>({mm,count,full:mm===topology.toothpickMm}));
 }
 
 export function createInitialPopulation(size,seed,topology) {
@@ -398,7 +407,8 @@ export function createInitialPopulation(size,seed,topology) {
   const random=createRandom(seed);
   return Array.from({length:size},(_,i)=>{
     if(!i) return cloneGenome(topology.baselineGenome);
-    let g=repairCrowdedTips(seedGraph(random),topology)??cloneGenome(topology.baselineGenome);
+    const seed=seedGraph(topology,random);
+    let g=(seed&&repairCrowdedTips(seed,topology))??cloneGenome(topology.baselineGenome);
     // Offer deeper and shallow starting shapes without imposing either geometry.
     if(i%3!==0) for(let j=0;j<3+i%5;j++) g=mutateGraph(g,topology,random,.48,true);
     for(let j=0;j<5+i%7;j++) g=mutateGraph(g,topology,random,.40);
