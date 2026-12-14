@@ -16,7 +16,7 @@ test('span, supports and center load stay fixed while graph size and layout vary
     assert.equal(g.valid,true,g.issues.join(', '));
     assert.deepEqual([topology.supports.left.node,topology.supports.right.node,topology.loadNode].map(i=>[g.nodes[i].x,g.nodes[i].y]),[[0,0],[8,0],[4,0]]);
     assert.ok(g.members.every(m=>m.length>=MIN_MEMBER_LENGTH&&m.length<=1+1e-9));
-    assert.ok(g.stickCount<=250);
+    assert.ok(g.stickCount<=200);
     assert.ok(g.loadReachable);
   }
   assert.ok(geometry.some(g=>new Set(g.nodes.slice(3).map(p=>p.y)).size>12));
@@ -40,7 +40,7 @@ test('mutations insert and remove joints and produce playable triangle graphs', 
 test('invalid boundary, malformed vectors and budgets are rejected', () => {
   const topology=createTopology(), baseline=topology.baselineGenome;
   assert.throws(()=>createTopology({span:9}),/fixed at 8/);
-  assert.throws(()=>createTopology({maxSticks:251}),/between 31 and 250/);
+  assert.throws(()=>createTopology({maxSticks:201}),/between 31 and 200/);
   assert.throws(()=>decodeGenome(new Uint16Array(1)),/Expected/);
   assert.throws(()=>decodeGenome([1.5]),/integer/);
   assert.ok(validateBridge(baseline,{...topology,maxSticks:38}).issues.includes('over-budget'));
@@ -93,12 +93,12 @@ test('removing a base edge or lifting a base joint is rejected', () => {
   assert.ok(validateBridge(lifted,topology).issues.includes('broken-triangulated-base'));
 });
 
-test('a mesh near the full budget validates without counting shared triangle edges twice', () => {
+test('a mesh at the full budget validates without counting shared triangle edges twice', () => {
   const points=[[0,0],[8000,0],[4000,0]], rows=[];
   const edges=[];
-  for(let y=0;y<5;y++){
+  for(let y=0;y<4;y++){
     const row=[];
-    for(let x=0;x<(y===4?16:21);x++){
+    for(let x=0;x<(y===3?20:21);x++){
       const k=y===0&&[0,20,10].includes(x) ? [0,20,10].indexOf(x) : points.push([400*x,400*y])-1;
       row.push(k);
       if(x) edges.push([row[x-1],k]);
@@ -110,10 +110,10 @@ test('a mesh near the full budget validates without counting shared triangle edg
   const genome=Uint16Array.from([points.length,...points.flat(),...edges.flat()]);
   const g=validateBridge(genome,createTopology());
   assert.equal(g.valid,true,g.issues.join(', '));
-  assert.equal(g.stickCount,249);
-  assert.equal(g.nodes.length,100);
+  assert.equal(g.stickCount,200);
+  assert.equal(g.nodes.length,83);
   assert.ok(g.triangles.length*3 > g.stickCount);
-  assert.ok(validateBridge(genome,createTopology({maxSticks:248})).issues.includes('over-budget'));
-  const excess=Uint16Array.from([...genome,rows[4][15],rows[3][16],rows[4][14],rows[3][15]]);
+  assert.ok(validateBridge(genome,createTopology({maxSticks:199})).issues.includes('over-budget'));
+  const excess=Uint16Array.from([...genome,rows[3][18],rows[2][19]]);
   assert.equal(validateBridge(excess,createTopology()).valid,false);
 });

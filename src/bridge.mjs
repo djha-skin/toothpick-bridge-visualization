@@ -1,14 +1,14 @@
 import { createRandom, randomInt } from './random.mjs';
 
-export const DEFAULT_BRIDGE_CONFIG = Object.freeze({span:8,maxSticks:250});
-export const MAX_MEMBER_COUNT = 250;
+export const DEFAULT_BRIDGE_CONFIG = Object.freeze({span:8,maxSticks:200});
+export const MAX_MEMBER_COUNT = 200;
 export const MAX_MEMBER_LENGTH = 1;
 const Q = 1000;
 export const MIN_MEMBER_LENGTH = .25;
 const GEOMETRY_EPSILON = 1e-9;
 const MIN_JOINT_SPACING = .06;
 const MAX_Y = 2.4;
-const MAX_NODES = 126;
+const MAX_NODES = Math.floor((MAX_MEMBER_COUNT + 3) / 2);
 export const MAX_GENOME_LENGTH = 1 + 2 * MAX_NODES + 2 * MAX_MEMBER_COUNT;
 const fixed = [[0,0],[8,0],[4,0]];
 const edgeKey = (a,b) => Math.min(a,b)*MAX_NODES + Math.max(a,b);
@@ -42,9 +42,9 @@ function seedGraph(random, fixedIntervals = null) {
 }
 
 export function createTopology(config={}) {
-  const {span=8,maxSticks=250}=config;
+  const {span=8,maxSticks=MAX_MEMBER_COUNT}=config;
   if(span!==8) throw new RangeError('Bridge span is fixed at 8 toothpick lengths');
-  if(!Number.isInteger(maxSticks)||maxSticks<31||maxSticks>MAX_MEMBER_COUNT) throw new RangeError('The toothpick budget must be between 31 and 250');
+  if(!Number.isInteger(maxSticks)||maxSticks<31||maxSticks>MAX_MEMBER_COUNT) throw new RangeError('The toothpick budget must be between 31 and 200');
   return {span,maxSticks,supports:{left:{node:0,type:'pin'},right:{node:1,type:'roller'}},
     loadNode:2,baselineGenome:seedGraph(()=>.5, Math.floor((maxSticks+1)/8) >= 5 ? 5 : 4)};
 }
