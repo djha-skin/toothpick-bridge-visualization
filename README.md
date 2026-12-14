@@ -58,3 +58,7 @@ After `npm run dev`, verify:
 ## Inspiration and attribution
 
 The interaction pattern was inspired by [HTML5 Genetic Cars](https://github.com/red42/HTML5_Genetic_Cars): seeded runs, population controls, replay, and generation history. This project does not reuse its source code, physics engine, or artwork.
+
+## Publish to GitHub Pages
+
+From the source checkout, run `python3 scripts/stage-pages.py HEAD /path/to/gh-pages-worktree`, then commit and push the staged Pages files on `gh-pages`. Use the existing branch checkout, not a new empty deployment directory: keep older `releases/<commit>/` directories and the old unversioned assets so tabs opened before the update can still load their modules. The Pages shell points its script, Worker dependency graph, styles and icon into one immutable source-commit directory. The source checkout and `npm run dev` keep their normal relative paths. After deployment, check that the public HTML has the expected `data-build` commit and that the versioned Worker and modules load.
