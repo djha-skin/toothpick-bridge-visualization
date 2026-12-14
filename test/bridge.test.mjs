@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialPopulation, createTopology, crossoverGraphs, decodeGenome, genomeKey, validateBridge, mutateGraph } from '../src/bridge.mjs';
+import { createInitialPopulation, createTopology, crossoverGraphs, decodeGenome, genomeKey, MIN_MEMBER_LENGTH, validateBridge, mutateGraph } from '../src/bridge.mjs';
 import { createRandom } from '../src/random.mjs';
 
 test('span, supports and center load stay fixed while graph size and layout vary', () => {
@@ -15,8 +15,8 @@ test('span, supports and center load stay fixed while graph size and layout vary
   for(const g of geometry) {
     assert.equal(g.valid,true,g.issues.join(', '));
     assert.deepEqual([topology.supports.left.node,topology.supports.right.node,topology.loadNode].map(i=>[g.nodes[i].x,g.nodes[i].y]),[[0,0],[8,0],[4,0]]);
-    assert.ok(g.members.every(m=>m.length>0&&m.length<=1));
-    assert.ok(g.stickCount<=500);
+    assert.ok(g.members.every(m=>m.length>=MIN_MEMBER_LENGTH&&m.length<=1+1e-9));
+    assert.ok(g.stickCount<=250);
     assert.ok(g.loadReachable);
   }
   assert.ok(geometry.some(g=>new Set(g.nodes.slice(3).map(p=>p.y)).size>12));
@@ -40,7 +40,7 @@ test('mutations insert and remove joints and produce playable triangle graphs', 
 test('invalid boundary, malformed vectors and budgets are rejected', () => {
   const topology=createTopology(), baseline=topology.baselineGenome;
   assert.throws(()=>createTopology({span:9}),/fixed at 8/);
-  assert.throws(()=>createTopology({maxSticks:501}),/between 39 and 500/);
+  assert.throws(()=>createTopology({maxSticks:251}),/between 31 and 250/);
   assert.throws(()=>decodeGenome(new Uint16Array(1)),/Expected/);
   assert.throws(()=>decodeGenome([1.5]),/integer/);
   assert.ok(validateBridge(baseline,{...topology,maxSticks:38}).issues.includes('over-budget'));
@@ -50,9 +50,70 @@ test('invalid boundary, malformed vectors and budgets are rejected', () => {
 
 test('crossover inherits a compatible joint coordinate from the second parent', () => {
   const topology=createTopology(), first=topology.baselineGenome, second=first.slice();
-  second[8]+=40; // first non-anchor x coordinate
+  second[7]+=40; // first non-anchor x coordinate
   assert.equal(validateBridge(second,topology).valid,true);
   const child=crossoverGraphs(first,second,topology,()=>.1);
   assert.equal(validateBridge(child,topology).valid,true);
-  assert.equal(child[8],first[8]+20);
+  assert.equal(child[7],first[7]+20);
+});
+
+test('a triangulated base can use the eight-interval minimum at the full stick length', () => {
+  const topology=createTopology({maxSticks:31});
+  const g=validateBridge(topology.baselineGenome,topology);
+  assert.equal(g.valid,true,g.issues.join(', '));
+  assert.equal(g.nodes.filter(n=>n.y===0).length,9);
+  assert.equal(g.stickCount,31);
+  assert.ok(g.members.some(m=>m.length===1));
+});
+
+test('the inclusive quarter boundary accepts a 0.250 stick and rejects 0.249', () => {
+  const topology=createTopology();
+  const {nodes,members,triangles}=decodeGenome(topology.baselineGenome);
+  const neighbor=nodes.findIndex(n=>n.x===.8&&n.y===0);
+  const apex=triangles.find(t=>t.includes(0)&&t.includes(neighbor)).find(i=>i!==0&&i!==neighbor);
+  const k=nodes.length;
+  const edges=members.filter(m=>!(m.a===0&&m.b===neighbor)).map(m=>[m.a,m.b]);
+  edges.push([0,k],[k,neighbor],[k,apex]);
+  const build=x=>Uint16Array.from([k+1,...nodes.flatMap(n=>[n.x*1000,n.y*1000].map(Math.round)),x,0,...edges.flat()]);
+  const ok=validateBridge(build(250),topology);
+  assert.equal(ok.valid,true,ok.issues.join(', '));
+  assert.equal(ok.members.find(m=>m.a===0&&m.b===k).length,.25);
+  assert.ok(validateBridge(build(249),topology).issues.includes('invalid-member-length'));
+});
+
+test('removing a base edge or lifting a base joint is rejected', () => {
+  const topology=createTopology();
+  const g=topology.baselineGenome;
+  const count=g[0], start=1+2*count, pairs=[];
+  for(let i=start;i<g.length;i+=2) if(g[i]!==0||g[i+1]!==3) pairs.push(g[i],g[i+1]);
+  const broken=Uint16Array.from([...g.slice(0,start),...pairs]);
+  assert.ok(validateBridge(broken,topology).issues.includes('broken-triangulated-base'));
+  const lifted=g.slice();
+  lifted[2+2*3]=50;
+  assert.ok(validateBridge(lifted,topology).issues.includes('broken-triangulated-base'));
+});
+
+test('a mesh near the full budget validates without counting shared triangle edges twice', () => {
+  const points=[[0,0],[8000,0],[4000,0]], rows=[];
+  const edges=[];
+  for(let y=0;y<5;y++){
+    const row=[];
+    for(let x=0;x<(y===4?16:21);x++){
+      const k=y===0&&[0,20,10].includes(x) ? [0,20,10].indexOf(x) : points.push([400*x,400*y])-1;
+      row.push(k);
+      if(x) edges.push([row[x-1],k]);
+      if(y) edges.push([rows[y-1][x],k]);
+      if(x&&y) edges.push([rows[y-1][x-1],k]);
+    }
+    rows.push(row);
+  }
+  const genome=Uint16Array.from([points.length,...points.flat(),...edges.flat()]);
+  const g=validateBridge(genome,createTopology());
+  assert.equal(g.valid,true,g.issues.join(', '));
+  assert.equal(g.stickCount,249);
+  assert.equal(g.nodes.length,100);
+  assert.ok(g.triangles.length*3 > g.stickCount);
+  assert.ok(validateBridge(genome,createTopology({maxSticks:248})).issues.includes('over-budget'));
+  const excess=Uint16Array.from([...genome,rows[4][15],rows[3][16],rows[4][14],rows[3][15]]);
+  assert.equal(validateBridge(excess,createTopology()).valid,false);
 });
