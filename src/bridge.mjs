@@ -98,6 +98,19 @@ export function outerOutline({nodes,members}) {
   return outline;
 }
 
+function crowdedOutlinePairs(geometry) {
+  const {nodes}=geometry;
+  const roof=[...new Set(outerOutline(geometry))].filter(i=>nodes[i].y>0).sort((a,b)=>a-b);
+  const pairs=[];
+  roof.forEach((a,i)=>{
+    for(const b of roof.slice(i+1)) {
+      const d=Math.hypot(nodes[a].x-nodes[b].x,nodes[a].y-nodes[b].y);
+      if(d<MIN_MEMBER_LENGTH-GEOMETRY_EPSILON) pairs.push({a,b,d});
+    }
+  });
+  return pairs.sort((p,q)=>p.d-q.d || p.a-q.a || p.b-q.b);
+}
+
 function pointInsideTriangle(p,a,b,c) {
   const signs=[cross(a,b,p),cross(b,c,p),cross(c,a,p)];
   return signs.every(v=>v>=-GEOMETRY_EPSILON) || signs.every(v=>v<=GEOMETRY_EPSILON);
@@ -203,7 +216,43 @@ export function validateBridge(genome,topology) {
       issues.push('joint-on-member');break;
     }
   }
+  if(!issues.length && crowdedOutlinePairs(g).length) issues.push('crowded-outline-tips');
   return {...g,valid:!issues.length,issues:[...new Set(issues)],stickCount:members.length,loadReachable:connected.has(topology.loadNode)};
+}
+
+// Replace a crowded degree-two roof tip only if the surviving tip already
+// shares a foot with it. The old far leg becomes one stick to the survivor.
+// Never move an anchor, emit a short stick, or keep an unvalidated repair.
+export function repairCrowdedTips(genome,topology) {
+  let current=genome, g=validateBridge(current,topology);
+  while(!g.valid && g.issues.length===1 && g.issues[0]==='crowded-outline-tips') {
+    const conflicts=crowdedOutlinePairs(g);
+    const touches=g.nodes.map(()=>new Set());
+    for(const {a,b} of g.members){touches[a].add(b);touches[b].add(a);}
+    let accepted=null;
+    for(const {a,b} of conflicts) {
+      const priority=g.nodes[a].y>=g.nodes[b].y?[[b,a],[a,b]]:[[a,b],[b,a]];
+      for(const [remove,keep] of priority) {
+        if(remove<3 || touches[remove].size!==2 || touches[remove].has(keep)) continue;
+        const roots=[...touches[remove]];
+        if(!roots.some(i=>touches[keep].has(i))) continue;
+        const points=g.nodes.filter((_,i)=>i!==remove).map(({x,y})=>[x,y]);
+        const connections=g.members.filter(m=>m.a!==remove&&m.b!==remove).map(m=>[m.a,m.b]);
+        for(const root of roots) if(!touches[keep].has(root)) connections.push([keep,root]);
+        const merged=encode(points,connections.map(edge=>edge.map(i=>i>remove?i-1:i)));
+        const repaired=validateBridge(merged,topology);
+        if(repaired.valid || (repaired.issues.length===1 && repaired.issues[0]==='crowded-outline-tips' &&
+          crowdedOutlinePairs(repaired).length<conflicts.length)){
+          accepted=[merged,repaired];
+          break;
+        }
+      }
+      if(accepted) break;
+    }
+    if(!accepted) return null;
+    [current,g]=accepted;
+  }
+  return g.valid?current:null;
 }
 
 // Measure a genuinely braced upper region, not a single high joint.
@@ -259,7 +308,8 @@ export function mutateGraph(genome,topology,random,strength=.18,roofOnly=false) 
       if(!removable.length) continue;
       const i=pick(removable);points.splice(i,1);
       const next=encode(points,edges.filter(e=>!e.includes(i)).map(e=>e.map(j=>j>i?j-1:j)));
-      if(validateBridge(next,topology).valid) return next;
+      const repaired=repairCrowdedTips(next,topology);
+      if(repaired) return repaired;
       continue;
     } else if(operation===4){
       // Flip a shared edge when the opposite diagonal makes a valid mesh.
@@ -292,13 +342,15 @@ export function mutateGraph(genome,topology,random,strength=.18,roofOnly=false) 
       const remaining=edges.filter(e=>!e.includes(k)).concat([[a,b]]);
       points.splice(k,1);
       const next=encode(points,remaining.map(e=>e.map(i=>i>k?i-1:i)));
-      if(validateBridge(next,topology).valid) return next;
+      const repaired=repairCrowdedTips(next,topology);
+      if(repaired) return repaired;
       continue;
     } else {
       if(!extendBoundary(points,edges,g.triangles,random,false)) continue;
     }
     const next=encode(points,edges);
-    if(validateBridge(next,topology).valid && genomeKey(next)!==genomeKey(genome)) return next;
+    const repaired=repairCrowdedTips(next,topology);
+    if(repaired && genomeKey(repaired)!==genomeKey(genome)) return repaired;
   }
   return cloneGenome(genome);
 }
@@ -308,7 +360,7 @@ export function crossoverGraphs(first,second,topology,random) {
   const p=a.nodes.map(({x,y},id)=>id>2&&b.nodes[id]&&(y===0)===(b.nodes[id].y===0)&&random()<.45?
     [(x+b.nodes[id].x)/2,(y+b.nodes[id].y)/2]:[x,y]);
   const next=encode(p,a.members.map(m=>[m.a,m.b]));
-  return validateBridge(next,topology).valid?next:cloneGenome(first);
+  return repairCrowdedTips(next,topology)??cloneGenome(first);
 }
 
 export function createInitialPopulation(size,seed,topology) {
@@ -316,8 +368,7 @@ export function createInitialPopulation(size,seed,topology) {
   const random=createRandom(seed);
   return Array.from({length:size},(_,i)=>{
     if(!i) return cloneGenome(topology.baselineGenome);
-    let g=seedGraph(random);
-    if(!validateBridge(g,topology).valid) g=cloneGenome(topology.baselineGenome);
+    let g=repairCrowdedTips(seedGraph(random),topology)??cloneGenome(topology.baselineGenome);
     // Offer deeper and shallow starting shapes without imposing either geometry.
     if(i%3!==0) for(let j=0;j<3+i%5;j++) g=mutateGraph(g,topology,random,.48,true);
     for(let j=0;j<5+i%7;j++) g=mutateGraph(g,topology,random,.40);

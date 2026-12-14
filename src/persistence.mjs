@@ -1,8 +1,8 @@
 import { DEFAULT_BRIDGE_CONFIG, MAX_GENOME_LENGTH, validateBridge } from './bridge.mjs';
 
 export const RUN_STORAGE_KEY = 'toothpick-bridge-lab:run:v1';
-export const RUN_SCHEMA_VERSION = 7;
-export const RUN_MODEL_VERSION = 'freeform-outline-bracing-v4';
+export const RUN_SCHEMA_VERSION = 8;
+export const RUN_MODEL_VERSION = 'freeform-spaced-tips-v5';
 
 function integerInRange(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;

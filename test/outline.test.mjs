@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialPopulation, createTopology, decodeGenome, deriveBridge, outerOutline, validateBridge } from '../src/bridge.mjs';
+import { createInitialPopulation, createTopology, decodeGenome, deriveBridge, outerOutline, repairCrowdedTips, validateBridge } from '../src/bridge.mjs';
 import { countSticks, evaluatePopulation } from '../src/genetics.mjs';
 import { evaluateBridge } from '../src/truss.mjs';
 import { renderPopulation } from '../src/ui.mjs';
+import { createRunSnapshot, validateRunSnapshot } from '../src/persistence.mjs';
 
 const topology=createTopology();
 function peaks(first=[2.4,.96],second=[3.2,.96]){
@@ -91,4 +92,38 @@ test('seeded outlines can span several vertices without crossing the existing ge
     }
   }
   assert.ok(multi,'at least one roof tie skips multiple original outline joints');
+});
+
+test('merges screenshot-scale 0.24-separated tips by reusing the shared foot',()=>{
+  const {genome}=peaks([2.51,.97],[2.75,.97]);
+  const invalid=validateBridge(genome,topology);
+  assert.deepEqual(invalid.issues,['crowded-outline-tips']);
+  assert.equal(evaluateBridge(genome,topology).valid,false);
+  const fixed=repairCrowdedTips(genome,topology);
+  assert.ok(fixed);
+  assert.deepEqual(repairCrowdedTips(genome,topology),fixed);
+  const graph=validateBridge(fixed,topology);
+  assert.ok(graph.valid,graph.issues.join(','));
+  assert.equal(graph.nodes.length,invalid.nodes.length-1);
+  assert.equal(graph.members.length,invalid.members.length-1);
+  const tip=graph.nodes.findIndex(n=>n.y===.97);
+  const feet=graph.members.filter(m=>m.a===tip||m.b===tip).map(m=>graph.nodes[m.a===tip?m.b:m.a].x).sort();
+  assert.deepEqual(feet,[2,2.8,3.6]);
+  assert.equal(evaluateBridge(fixed,topology).valid,true);
+});
+
+test('nonrepairable crowded tips cannot score or enter a restored run',()=>{
+  const {genome}=peaks([2.69,.96],[2.91,.96]);
+  assert.deepEqual(validateBridge(genome,topology).issues,['crowded-outline-tips']);
+  // Either far foot is out of reach; repair may not lengthen the toothpick.
+  assert.equal(repairCrowdedTips(genome,topology),null);
+  const snapshot=createRunSnapshot({seed:'close-pair',generation:1,population:[genome],
+    testedCount:0,selectedIndex:0,progress:0,history:[]},{},topology);
+  assert.throws(()=>validateRunSnapshot(snapshot,topology),/crowded-outline-tips/);
+  assert.equal(evaluateBridge(genome,topology).valid,false);
+});
+
+test('exactly 0.4 separation between distinct roof tips is legal',()=>{
+  const {genome}=peaks([2.6,.96],[3,.96]);
+  assert.equal(validateBridge(genome,topology).valid,true);
 });
