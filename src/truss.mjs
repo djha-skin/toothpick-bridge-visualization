@@ -1,4 +1,4 @@
-import { validateBridge } from './bridge.mjs';
+import { deriveBridge, validateBridge } from './bridge.mjs';
 
 // Illustrative tuning values, not measured toothpick or glue properties.
 export const DEFAULT_MATERIAL = Object.freeze({
@@ -206,8 +206,8 @@ export function evaluateBridge(genome, topology, options = {}) {
     { node: topology.supports.left.node, x: true, y: true },
     { node: topology.supports.right.node, x: false, y: true },
   ];
-  const nodes = validation.nodes;
-  const allMembers = validation.members;
+  const {nodes,members:allMembers}=deriveBridge(genome,topology,validation);
+  const stickCount=allMembers.length;
   let activeMembers = allMembers.slice();
   let currentLoadN = 0;
   let maxStableLoadN = 0;
@@ -231,7 +231,7 @@ export function evaluateBridge(genome, topology, options = {}) {
         maxStableLoadN,
         maxStableLoadKg: kgEquivalent(maxStableLoadN, material.gravity),
         events,
-        stickCount: validation.stickCount,
+        stickCount,
       };
     }
 
@@ -262,7 +262,7 @@ export function evaluateBridge(genome, topology, options = {}) {
         maxStableLoadN: Number.POSITIVE_INFINITY,
         maxStableLoadKg: Number.POSITIVE_INFINITY,
         events,
-        stickCount: validation.stickCount,
+        stickCount,
       };
     }
 
@@ -282,7 +282,7 @@ export function evaluateBridge(genome, topology, options = {}) {
         maxStableLoadN,
         maxStableLoadKg: kgEquivalent(maxStableLoadN, material.gravity),
         events,
-        stickCount: validation.stickCount,
+        stickCount,
       };
     }
 
@@ -326,6 +326,6 @@ export function evaluateBridge(genome, topology, options = {}) {
     maxStableLoadN,
     maxStableLoadKg: kgEquivalent(maxStableLoadN, material.gravity),
     events,
-    stickCount: validation.stickCount,
+    stickCount,
   };
 }

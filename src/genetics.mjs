@@ -1,4 +1,4 @@
-import { cloneGenome, createInitialPopulation, decodeGenome, genomeKey, mutateGraph, crossoverGraphs, hasUpperBracing, validateBridge } from './bridge.mjs';
+import { cloneGenome, createInitialPopulation, deriveBridge, genomeKey, mutateGraph, crossoverGraphs, hasUpperBracing, validateBridge } from './bridge.mjs';
 import { createRandom, shuffle } from './random.mjs';
 import { evaluateBridge } from './truss.mjs';
 
@@ -161,7 +161,7 @@ export function evolveOneGeneration(population, topology, options = {}) {
 }
 
 export function countSticks(genome, topology) {
-  return decodeGenome(genome, topology).members.length;
+  return deriveBridge(genome, topology).members.length;
 }
 
 export function selectBest(evaluations) {

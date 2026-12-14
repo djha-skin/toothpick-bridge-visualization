@@ -1,4 +1,4 @@
-import { createInitialPopulation, createTopology, decodeGenome } from './bridge.mjs';
+import { createInitialPopulation, createTopology, deriveBridge } from './bridge.mjs';
 import {
   createNextGeneration,
   evaluatePopulation,
@@ -53,7 +53,7 @@ function placeholderEvaluations(population) {
       maxStableLoadKg: 0,
       failureLoadN: 0,
       events: [],
-      stickCount: decodeGenome(genome, topology).members.length,
+      stickCount: deriveBridge(genome, topology).members.length,
     },
   }));
 }

@@ -78,6 +78,82 @@ function overlaps(a,b,c,d) {
   return cross(a,b,c)*cross(a,b,d)<-1e-12&&cross(c,d,a)*cross(c,d,b)<-1e-12;
 }
 
+// The exterior lies to the right when leaving the left support along the base.
+export function outerOutline({nodes,members}) {
+  const adj=nodes.map(()=>[]);
+  for(const {a,b} of members){adj[a].push(b);adj[b].push(a);}
+  adj.forEach((neighbors,i)=>neighbors.sort((a,b)=>{
+    const p=nodes[i];
+    return Math.atan2(nodes[a].y-p.y,nodes[a].x-p.x)-Math.atan2(nodes[b].y-p.y,nodes[b].x-p.x);
+  }));
+  let a=0, b=adj[0][0];
+  if(b===undefined) return [];
+  const first=b, outline=[];
+  do {
+    outline.push(a);
+    const i=adj[b].indexOf(a);
+    if(i<0 || outline.length>members.length*2) return [];
+    [a,b]=[b,adj[b][(i+1)%adj[b].length]];
+  } while(a!==0 || b!==first);
+  return outline;
+}
+
+function pointInsideTriangle(p,a,b,c) {
+  const signs=[cross(a,b,p),cross(b,c,p),cross(c,a,p)];
+  return signs.every(v=>v>=-GEOMETRY_EPSILON) || signs.every(v=>v<=GEOMETRY_EPSILON);
+}
+
+const derivedCache = new WeakMap();
+
+// Add supplemental, load-bearing bars to the valid triangulated core. These
+// can close four-sided pockets because the core remains rigid without them.
+export function deriveBridge(genome,topology,core=undefined) {
+  const budget=Math.min(topology.maxSticks,MAX_MEMBER_COUNT);
+  const previous=derivedCache.get(genome);
+  if(previous?.budget===budget) return previous.geometry;
+  const {nodes,members,triangles}=core??decodeGenome(genome);
+  const outline=outerOutline({nodes,members});
+  const result={nodes,members:members.slice(),triangles,outline,braceCount:0};
+  const occupied=new Set(members.map(m=>edgeKey(m.a,m.b)));
+  const candidates=[];
+  // Examine the full open roof arc (right support toward left support), not
+  // just consecutive tips. The base part of the loop is horizontal.
+  const right=outline.indexOf(topology.supports.right.node);
+  const top=right<0?[]:outline.slice(right).concat(topology.supports.left.node);
+  for(let i=0;i<top.length;i++){
+    let lower=nodes[top[i]].y;
+    for(let j=i+1;j<top.length;j++){
+      const a=top[i], b=top[j], A=nodes[a], B=nodes[b], k=edgeKey(a,b);
+      const len=Math.hypot(B.x-A.x,B.y-A.y);
+      const low=Math.min(A.y,B.y);
+      const relief=low-lower;
+      lower=Math.min(lower,B.y);
+      if(j===i+1 || (A.y===0 && B.y===0) || occupied.has(k) || len<MIN_MEMBER_LENGTH-GEOMETRY_EPSILON ||
+         len>MAX_MEMBER_LENGTH+GEOMETRY_EPSILON) continue;
+      // Connection between adjacent tall regions takes precedence over
+      // small low closures, particularly when budget is nearly exhausted.
+      candidates.push({a,b,k,len,relief,low});
+    }
+  }
+  candidates.sort((a,b)=>Number(b.low>0)-Number(a.low>0) || Number(b.relief>0)-Number(a.relief>0) ||
+    b.low-a.low || b.relief-a.relief || b.len-a.len || a.k-b.k);
+  for(const {a,b,k,len} of candidates){
+    if(result.members.length>=budget) break;
+    if(occupied.has(k)) continue;
+    const A=nodes[a],B=nodes[b];
+    if(nodes.some((P,i)=>i!==a && i!==b && Math.abs(cross(A,B,P))<=GEOMETRY_EPSILON &&
+      (P.x-A.x)*(P.x-B.x)+(P.y-A.y)*(P.y-B.y)<-GEOMETRY_EPSILON)) continue;
+    if(result.members.some(m=>overlaps(A,B,nodes[m.a],nodes[m.b]))) continue;
+    const middle={x:(A.x+B.x)/2,y:(A.y+B.y)/2};
+    if(triangles.some(([i,j,l])=>pointInsideTriangle(middle,nodes[i],nodes[j],nodes[l]))) continue;
+    result.members.push({id:`member-${k}`,a,b,length:len,reinforcement:true});
+    result.braceCount++;
+    occupied.add(k);
+  }
+  derivedCache.set(genome,{budget,geometry:result});
+  return result;
+}
+
 export function validateBridge(genome,topology) {
   let g;
   try {g=decodeGenome(genome);} catch(error) {

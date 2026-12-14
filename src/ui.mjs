@@ -1,4 +1,4 @@
-import { decodeGenome } from './bridge.mjs';
+import { deriveBridge } from './bridge.mjs';
 import { drawHistory } from './renderer.mjs';
 import { rankEvaluations } from './genetics.mjs';
 
@@ -7,7 +7,7 @@ export function formatLoad(value) {
 }
 
 function miniatureSvg(genome, topology) {
-  const geometry = decodeGenome(genome, topology);
+  const geometry = deriveBridge(genome, topology);
   const maxY = Math.max(0.1, ...geometry.nodes.map(node => node.y));
   const point = node => ({
     x: 5 + node.x / topology.span * 90,

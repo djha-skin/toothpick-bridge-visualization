@@ -1,4 +1,4 @@
-import { decodeGenome } from './bridge.mjs';
+import { deriveBridge } from './bridge.mjs';
 import { DEFAULT_MATERIAL } from './truss.mjs';
 
 function canvasContext(canvas) {
@@ -146,7 +146,7 @@ export function drawBridge(canvas, topology, genome, frame = {}, options = {}) {
   const { context: ctx, width, height } = canvasContext(canvas);
   ctx.clearRect(0, 0, width, height);
   drawGrid(ctx, width, height);
-  const geometry = decodeGenome(genome, topology);
+  const geometry = deriveBridge(genome, topology);
   const nodes = options.nodes ?? geometry.nodes;
   const selectedEdges = options.members ?? geometry.members;
   const layout = bridgeLayout(width, height, topology, nodes);
